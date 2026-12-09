@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#111827">
-<title>Leitor de NF-e</title>
+<title>Leitor de código de barras NF-e</title>
 <style>
 :root{color-scheme:dark;--orange:#ee4d2d;--bg:#0f172a;--panel:#1e293b;--muted:#aab5c7}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f8fafc;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 14px calc(20px + env(safe-area-inset-bottom))}
@@ -25,7 +25,7 @@ small{color:var(--muted)}
 </head>
 <body>
 <main>
-  <header class="top"><b>Leitor de chave NF-e</b><p>Use a câmera traseira e enquadre o QR Code quadrado da DANFE.</p></header>
+  <header class="top"><b>Leitor de chave NF-e</b><p>Leia o código de barras linear da DANFE (faixa comprida) ou o QR Code, quando disponível.</p></header>
   <section class="panel">
     <div id="reader"></div>
     <div class="actions">
@@ -75,7 +75,7 @@ small{color:var(--muted)}
   }
   function extractKey(raw) {
     const value = String(raw || '').replace(/[\u200B-\u200D\uFEFF\x00-\x1F\x7F]/g, '').trim();
-    // O QR Code da DANFE pode conter uma URL ou texto; a chave é uma sequência de 44 dígitos.
+    // O Code 128 da DANFE retorna a chave como 44 dígitos; o QR também pode conter URL/texto.
     const match = value.match(/(?:^|[^\d])(\d{44})(?:[^\d]|$)/);
     if (match) return match[1];
     const digits = value.replace(/\D/g, '');
@@ -84,7 +84,7 @@ small{color:var(--muted)}
   function acceptRaw(raw) {
     const key = extractKey(raw);
     if (!key) {
-      status('QR Code lido, mas o conteúdo não apresentou uma chave NF-e de 44 dígitos. Confirme se é o QR Code da DANFE.', 'err');
+      status('Código detectado, mas não encontrei os 44 dígitos da chave. Centralize a faixa de barras e tente novamente.', 'err');
       return;
     }
     currentKey = key;
@@ -103,7 +103,7 @@ small{color:var(--muted)}
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Este navegador não disponibiliza acesso à câmera. Abra pelo Chrome ou Safari em HTTPS.');
       await loadLibrary();
-      const formats = [Html5QrcodeSupportedFormats.QR_CODE];
+      const formats = [Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.QR_CODE];
       scanner = new Html5Qrcode('reader', {
         verbose: false,
         useBarCodeDetectorIfSupported: false,
@@ -113,11 +113,8 @@ small{color:var(--muted)}
         { facingMode: 'environment' },
         {
           fps: 12,
-          qrbox: function(viewWidth, viewHeight) {
-            const side = Math.floor(Math.min(viewWidth, viewHeight) * 0.82);
-            return { width: side, height: side };
-          },
-          aspectRatio: 1,
+          // Sem qrbox quadrado: o leitor analisa o quadro inteiro,
+          // necessário para capturar o código de barras comprido da DANFE.
           disableFlip: true,
           videoConstraints: {
             facingMode: { ideal: 'environment' },
@@ -133,7 +130,7 @@ small{color:var(--muted)}
       );
       running = true;
       $('stopBtn').disabled = false;
-      status('Câmera ligada. Aproxime ou afaste lentamente até o QR Code ficar nítido.');
+      status('Câmera ligada. Para o código de barras, deixe a faixa comprida na horizontal, inteira na imagem e aproxime até as barras ficarem nítidas.');
     } catch (e) {
       status('Não foi possível iniciar a leitura: ' + (e && e.message ? e.message : e), 'err');
       $('startBtn').disabled = false;
