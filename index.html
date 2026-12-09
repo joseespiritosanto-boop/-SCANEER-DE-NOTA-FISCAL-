@@ -10,27 +10,29 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f8fafc;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 14px calc(20px + env(safe-area-inset-bottom))}
 main{max-width:560px;margin:auto}.top{padding:18px 4px}.top b{font-size:20px}.top p{margin:5px 0;color:var(--muted);font-size:13px}
 .panel{background:var(--panel);padding:14px;border-radius:16px;margin-bottom:12px}
-#reader{width:100%;min-height:260px;overflow:hidden;border-radius:12px;background:#050b16}
+#reader{width:100%;min-height:260px;overflow:hidden;border-radius:12px;background:#050b16;position:relative}
 #reader video{width:100%!important;max-height:58vh!important;object-fit:cover!important}
-#reader__dashboard_section_csr button{border:0;border-radius:9px;padding:10px;background:#334155;color:white}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}
-button{border:0;border-radius:11px;padding:14px 10px;font-weight:800;font-size:14px;min-height:48px}
+.actions-3{display:grid;grid-template-columns:1fr 1fr auto;gap:9px;margin-top:12px}
+button{border:0;border-radius:11px;padding:14px 10px;font-weight:800;font-size:14px;min-height:48px;cursor:pointer}
+button:disabled{opacity:0.45;cursor:not-allowed}
 .primary{background:var(--orange);color:white}.secondary{background:#334155;color:white}
 .status{font-size:13px;line-height:1.5;color:#cbd5e1;min-height:40px}
 .status.ok{color:#86efac}.status.err{color:#fca5a5}
-.key{font-size:17px;letter-spacing:1px;word-break:break-all;font-weight:800;color:#86efac}
+.key{font-size:17px;letter-spacing:1px;word-break:break-all;font-weight:800;color:#86efac;margin-top:6px}
 input{width:100%;padding:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:white;font-size:15px;margin-top:8px}
 small{color:var(--muted)}
 </style>
 </head>
 <body>
 <main>
-  <header class="top"><b>Leitor de chave NF-e</b><p>Leia o código de barras linear da DANFE (faixa comprida) ou o QR Code, quando disponível.</p></header>
+  <header class="top"><b>Leitor de chave NF-e</b><p>Alinhe o código de barras da DANFE (faixa comprida) dentro do retângulo ou aponte para o QR Code.</p></header>
   <section class="panel">
     <div id="reader"></div>
-    <div class="actions">
+    <div class="actions-3">
       <button class="primary" id="startBtn">Ativar câmera</button>
       <button class="secondary" id="stopBtn" disabled>Parar câmera</button>
+      <button class="secondary" id="torchBtn" disabled title="Lanterna">🔦</button>
     </div>
   </section>
   <section class="panel">
@@ -53,13 +55,14 @@ small{color:var(--muted)}
   const $ = id => document.getElementById(id);
   const params = new URLSearchParams(location.search);
   const returnUrl = params.get('return') || params.get('returnUrl') || '';
-  let scanner = null, running = false, currentKey = '', starting = false;
+  let scanner = null, running = false, currentKey = '', starting = false, torchOn = false;
   let libraryPromise = null;
 
   function status(message, kind) {
     $('status').textContent = message;
     $('status').className = 'status' + (kind ? ' ' + kind : '');
   }
+
   function loadLibrary() {
     if (typeof Html5Qrcode !== 'undefined') return Promise.resolve();
     if (libraryPromise) return libraryPromise;
@@ -73,18 +76,20 @@ small{color:var(--muted)}
     });
     return libraryPromise;
   }
+
   function extractKey(raw) {
     const value = String(raw || '').replace(/[\u200B-\u200D\uFEFF\x00-\x1F\x7F]/g, '').trim();
-    // O Code 128 da DANFE retorna a chave como 44 dígitos; o QR também pode conter URL/texto.
+    // Captura 44 dígitos seguidos (Code 128 da DANFE ou parâmetro de URL do QR Code)
     const match = value.match(/(?:^|[^\d])(\d{44})(?:[^\d]|$)/);
     if (match) return match[1];
     const digits = value.replace(/\D/g, '');
     return digits.length === 44 ? digits : '';
   }
+
   function acceptRaw(raw) {
     const key = extractKey(raw);
     if (!key) {
-      status('Código detectado, mas não encontrei os 44 dígitos da chave. Centralize a faixa de barras e tente novamente.', 'err');
+      status('Código detectado, mas sem 44 dígitos válidos. Mantenha a faixa alinhada...', 'err');
       return;
     }
     currentKey = key;
@@ -93,33 +98,54 @@ small{color:var(--muted)}
     $('copyBtn').disabled = false;
     $('manualKey').value = key;
     status('Chave de acesso identificada com sucesso.', 'ok');
-    if (navigator.vibrate) navigator.vibrate(80);
+    if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
   }
+
   async function start() {
     if (running || starting) return;
     starting = true;
+    currentKey = '';
+    $('key').textContent = '';
+    $('returnBtn').disabled = true;
+    $('copyBtn').disabled = true;
     $('startBtn').disabled = true;
     status('Carregando leitor e iniciando câmera...');
+
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Este navegador não disponibiliza acesso à câmera. Abra pelo Chrome ou Safari em HTTPS.');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Este navegador não disponibiliza acesso à câmera. Abra pelo Chrome ou Safari em HTTPS.');
+      }
       await loadLibrary();
-      const formats = [Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.QR_CODE];
+
+      const formats = [
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.QR_CODE
+      ];
+
       scanner = new Html5Qrcode('reader', {
         verbose: false,
-        useBarCodeDetectorIfSupported: false,
+        // Usa o leitor nativo do Android/Chrome quando disponível (muito superior para Code 128 longo)
+        useBarCodeDetectorIfSupported: true,
         formatsToSupport: formats
       });
+
       await scanner.start(
         { facingMode: 'environment' },
         {
-          fps: 12,
-          // Sem qrbox quadrado: o leitor analisa o quadro inteiro,
-          // necessário para capturar o código de barras comprido da DANFE.
-          disableFlip: true,
+          fps: 15,
+          // Caixa retangular larga: foca o processamento na faixa de barras da DANFE
+          qrbox: function(viewfinderWidth, viewfinderHeight) {
+            const width = Math.floor(viewfinderWidth * 0.92);
+            const height = Math.max(110, Math.floor(viewfinderHeight * 0.35));
+            return { width, height };
+          },
+          aspectRatio: 1.777778,
+          disableFlip: false,
           videoConstraints: {
             facingMode: { ideal: 'environment' },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 }
+            width: { min: 1280, ideal: 1920 },
+            height: { min: 720, ideal: 1080 },
+            advanced: [{ focusMode: 'continuous' }]
           }
         },
         decodedText => {
@@ -128,9 +154,11 @@ small{color:var(--muted)}
         },
         () => {}
       );
+
       running = true;
       $('stopBtn').disabled = false;
-      status('Câmera ligada. Para o código de barras, deixe a faixa comprida na horizontal, inteira na imagem e aproxime até as barras ficarem nítidas.');
+      checkTorchSupport();
+      status('Câmera ativa. Enquadre todo o código de barras na horizontal dentro da área marcada e aguarde o foco.');
     } catch (e) {
       status('Não foi possível iniciar a leitura: ' + (e && e.message ? e.message : e), 'err');
       $('startBtn').disabled = false;
@@ -138,14 +166,48 @@ small{color:var(--muted)}
       starting = false;
     }
   }
+
+  function checkTorchSupport() {
+    try {
+      const capabilities = scanner.getRunningTrackCameraCapabilities();
+      if (capabilities && capabilities.torchFeature && capabilities.torchFeature().isSupported()) {
+        $('torchBtn').disabled = false;
+      }
+    } catch (e) {
+      $('torchBtn').disabled = true;
+    }
+  }
+
+  async function toggleTorch() {
+    if (!scanner || !running) return;
+    try {
+      const capabilities = scanner.getRunningTrackCameraCapabilities();
+      const torch = capabilities.torchFeature();
+      torchOn = !torchOn;
+      await torch.apply(torchOn);
+      $('torchBtn').style.background = torchOn ? 'var(--orange)' : '#334155';
+    } catch (e) {
+      status('Não foi possível acionar a lanterna neste aparelho.', 'err');
+    }
+  }
+
   async function stop() {
     if (!scanner || !running) return;
-    try { await scanner.stop(); await scanner.clear(); } catch(e) {}
+    try {
+      if (torchOn) {
+        torchOn = false;
+        $('torchBtn').style.background = '#334155';
+      }
+      await scanner.stop();
+      await scanner.clear();
+    } catch(e) {}
     running = false;
     $('startBtn').disabled = false;
     $('stopBtn').disabled = true;
+    $('torchBtn').disabled = true;
     status('Câmera parada.');
   }
+
   function validManual() {
     const digits = $('manualKey').value.replace(/\D/g, '');
     if (!/^\d{44}$/.test(digits)) {
@@ -158,6 +220,7 @@ small{color:var(--muted)}
     $('copyBtn').disabled = false;
     status('Chave de 44 dígitos validada.', 'ok');
   }
+
   function returnKey() {
     if (!currentKey) return;
     if (!returnUrl) {
@@ -172,8 +235,10 @@ small{color:var(--muted)}
       status('Endereço de retorno inválido. Copie a chave e cole no aplicativo.', 'err');
     }
   }
+
   $('startBtn').addEventListener('click', start);
   $('stopBtn').addEventListener('click', stop);
+  $('torchBtn').addEventListener('click', toggleTorch);
   $('manualBtn').addEventListener('click', validManual);
   $('returnBtn').addEventListener('click', returnKey);
   $('copyBtn').addEventListener('click', async () => {
