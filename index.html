@@ -1,51 +1,167 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Scanner NF-e</title>
-<script src="https://unpkg.com/@zxing/browser@0.1.5/umd/index.min.js"></script>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ee4d2d">
+<title>NF-e | Scanner</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#263238;font-family:Arial,sans-serif}
-header{background:#ee4d2d;color:white;padding:18px}h1{font-size:20px;margin:0}
-main{max-width:600px;margin:18px auto;padding:0 14px}.card{background:white;border-radius:13px;padding:16px;margin-bottom:14px;box-shadow:0 3px 14px #10182812}
-.video{background:#101828;border-radius:10px;overflow:hidden}video{width:100%;max-height:360px;display:block}
-button{background:#ee4d2d;color:white;border:0;border-radius:8px;padding:12px 15px;font-weight:bold;cursor:pointer}
-button.alt{background:#edf0f2;color:#344054}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-label{display:block;font-size:13px;font-weight:bold;margin:12px 0 6px}input{width:100%;padding:12px;border:1px solid #ccd2da;border-radius:8px;font-size:15px}
-.hint{font-size:12px;color:#667085;line-height:1.5}#status{white-space:pre-wrap;padding:12px;background:#eef4ff;border-radius:8px;margin-top:12px;font-size:13px}
-#status.ok{background:#e7f7ed;color:#17663a}#status.err{background:#fff0ef;color:#a12b22}
-</style></head><body>
-<header><h1>Scanner de Nota Fiscal</h1><div class="hint" style="color:white">Leitura do QR Code da DANFE</div></header>
-<main><section class="card">
-<h2>Leia o QR Code da NF-e</h2><p class="hint">Permita o acesso à câmera e aponte para o QR Code impresso na DANFE.</p>
-<div class="video"><video id="video" muted playsinline></video></div>
-<div class="actions"><button id="start">Abrir câmera</button><button class="alt" id="stop">Parar câmera</button></div>
-<label>Chave NF-e</label><input id="key" maxlength="44" inputmode="numeric" placeholder="A chave de 44 dígitos aparecerá aqui">
-<div class="actions"><button id="return">Enviar chave ao painel</button><button class="alt" id="copy">Copiar chave</button></div>
-<div id="status">Aguardando leitura.</div>
-</section></main>
-<script>
-let reader=null,controls=null;const $=id=>document.getElementById(id);
-function msg(t,c=""){$("status").className=c;$("status").textContent=t}
-function extract(v){const s=String(v||"");let m=s.match(/(?:^|\D)(\d{44})(?:\D|$)/);if(m)return m[1];const d=s.replace(/\D/g,"");return d.length===44?d:""}
-async function start(){
- try{
-  if(!window.isSecureContext)throw Error("A câmera exige HTTPS.");
-  reader=new ZXingBrowser.BrowserMultiFormatReader();
-  controls=await reader.decodeFromVideoDevice(undefined,$("video"),result=>{
-   if(result){const k=extract(result.getText());if(k){$("key").value=k;stop();msg("QR Code lido. Envie a chave ao painel.","ok")}}
-  });
- }catch(e){msg("Não foi possível abrir a câmera: "+e.message,"err")}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f8;color:#202938;font:15px Arial,sans-serif}
+header{background:#ee4d2d;color:#fff;padding:18px;padding-top:calc(18px + env(safe-area-inset-top))}
+header b{font-size:19px}
+main{max-width:600px;margin:16px auto;padding:0 14px calc(24px + env(safe-area-inset-bottom))}
+.card{background:#fff;border-radius:16px;padding:16px;box-shadow:0 4px 18px #1822300b}
+video{width:100%;min-height:230px;max-height:62vh;object-fit:cover;background:#111;border-radius:12px;display:block}
+button{border:0;border-radius:10px;padding:13px 15px;background:#ee4d2d;color:#fff;font-weight:800;font-size:14px}
+button.alt{background:#eef0f3;color:#344054}
+.row{display:flex;gap:8px;margin-top:12px}.row>*{flex:1}
+p{font-size:13px;line-height:1.5;color:#667085}
+#status{padding:12px;border-radius:10px;background:#eef4ff;font-size:13px;line-height:1.5;margin-top:12px;white-space:pre-wrap}
+#status.err{background:#fff0ef;color:#a12b22}#status.ok{background:#e9f8ef;color:#17663a}
+#manual{display:none;margin-top:12px}
+input{width:100%;padding:13px;border:1px solid #d0d5dd;border-radius:10px;font-size:16px}
+.note{font-size:11px;color:#667085;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+ <b>NF-e | Leitor de QR Code da DANFE</b>
+ <div style="font-size:12px;margin-top:4px;opacity:.9">Leitura dedicada ao QR Code quadrado impresso na nota</div>
+</header>
+<main><div class="card">
+ <video id="video" muted playsinline autoplay></video>
+ <div class="row">
+  <button id="start">Ativar câmera</button>
+  <button class="alt" id="stop">Parar</button>
+ </div>
+ <div id="status">Toque em “Ativar câmera” e permita o acesso à câmera.</div>
+ <div id="manual">
+  <p>Se a leitura automática não funcionar, digite ou cole a chave de 44 dígitos:</p>
+  <input id="key" maxlength="44" inputmode="numeric" autocomplete="off" placeholder="Chave NF-e — 44 dígitos">
+  <button id="sendManual" style="width:100%;margin-top:9px">Continuar para o aplicativo</button>
+ </div>
+ <div class="note">Mantenha o código iluminado, sem reflexos e dentro do enquadramento. Tente aproximar ou afastar lentamente o celular para focar.</div>
+</div></main>
+<script type="module">
+import { BrowserQRCodeReader } from "https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm";
+
+const $ = id => document.getElementById(id);
+const returnUrl = new URLSearchParams(location.search).get("return");
+let reader = null;
+let controls = null;
+let completed = false;
+let lastMessage = "";
+
+function showStatus(message, type="") {
+  $("status").className = type;
+  $("status").textContent = message;
 }
-function stop(){if(controls){controls.stop();controls=null}if(reader){reader.reset();reader=null}}
-function sendBack(){
- const k=extract($("key").value);if(!k)return msg("Chave inválida. São necessários 44 dígitos.","err");
- if(window.opener&&!window.opener.closed){
-  window.opener.postMessage({type:"NF_SCANNER_KEY",key:k},"*");
-  msg("Chave enviada ao painel. Você já pode voltar para a aba anterior.","ok");
- }else{
-  msg("O painel não foi encontrado como aba de origem. Copie a chave e cole no painel: "+k,"err");
- }
+function extractKey(raw) {
+  const value = String(raw || "").trim();
+
+  // Primeiro procura uma sequência isolada de exatamente 44 dígitos,
+  // evitando juntar números de outros parâmetros da URL do QR Code.
+  const match = value.match(/(?:^|[^\d])(\d{44})(?:[^\d]|$)/);
+  if (match) return match[1];
+
+  // Alguns leitores devolvem somente dígitos ou separam os grupos.
+  const digits = value.replace(/\D/g, "");
+  return digits.length === 44 ? digits : "";
 }
-$("start").onclick=start;$("stop").onclick=stop;$("return").onclick=sendBack;
-$("copy").onclick=async()=>{const k=extract($("key").value);if(!k)return msg("Nenhuma chave válida para copiar.","err");try{await navigator.clipboard.writeText(k);msg("Chave copiada.","ok")}catch(e){msg("Não foi possível copiar automaticamente. Selecione a chave e copie.","err")}};
-$("key").oninput=()=>{$("key").value=$("key").value.replace(/\D/g,"").slice(0,44)};
-</script></body></html>
+function stopCamera() {
+  try { if (controls) { controls.stop(); controls = null; } } catch(e) {}
+  try { if (reader) { reader.reset(); reader = null; } } catch(e) {}
+  const video = $("video");
+  if (video.srcObject) {
+    video.srcObject.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+  }
+}
+function returnKey(key) {
+  if (!/^\d{44}$/.test(key)) {
+    showStatus("O código lido não contém uma chave NF-e válida de 44 dígitos.", "err");
+    return;
+  }
+  stopCamera();
+  showStatus("Chave capturada. Retornando ao aplicativo...", "ok");
+
+  if (returnUrl) {
+    try {
+      const target = new URL(returnUrl);
+      if (target.protocol !== "https:") throw new Error("O retorno precisa usar HTTPS.");
+      target.searchParams.set("key", key);
+      location.replace(target.toString());
+      return;
+    } catch(e) {
+      showStatus("Não consegui retornar automaticamente: " + e.message, "err");
+    }
+  }
+  $("manual").style.display = "block";
+  $("key").value = key;
+}
+async function startCamera() {
+  $("start").disabled = true;
+  try {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      throw new Error("A câmera exige HTTPS e um navegador compatível.");
+    }
+    stopCamera();
+    completed = false;
+    lastMessage = "";
+    showStatus("Solicitando acesso à câmera...");
+    reader = new BrowserQRCodeReader();
+
+    // Sem lista manual de formatos: o leitor multiformato usa os formatos
+    // suportados pela própria versão da biblioteca, evitando enum incompatível.
+    controls = await reader.decodeFromConstraints(
+      {
+        audio: false,
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
+      },
+      $("video"),
+      (result, error) => {
+        if (completed) return;
+
+        if (result) {
+          const raw = result.getText();
+          const key = extractKey(raw);
+          if (key) {
+            completed = true;
+            returnKey(key);
+          } else if (raw !== lastMessage) {
+            lastMessage = raw;
+            showStatus("QR Code detectado, mas não encontrei a chave de 44 dígitos. Verifique se é o QR Code da DANFE.");
+          }
+        } else if (error && error.name !== "NotFoundException" && error.name !== "ChecksumException" && error.name !== "FormatException") {
+          showStatus("Leitor ativo. Ajuste a distância e mantenha o QR Code inteiro dentro da imagem.");
+        }
+      }
+    );
+    showStatus("Câmera ativa e leitor de QR Code ligado. Enquadre o QR Code quadrado da DANFE, inteiro, sem cortar as bordas.");
+  } catch(e) {
+    stopCamera();
+    $("manual").style.display = "block";
+    showStatus("Falha ao iniciar o leitor: " + (e.message || e) +
+      "\nConfira a permissão da câmera e tente novamente.", "err");
+  } finally {
+    $("start").disabled = false;
+  }
+}
+$("start").addEventListener("click", startCamera);
+$("stop").addEventListener("click", () => {
+  stopCamera();
+  showStatus("Câmera pausada.");
+});
+$("key").addEventListener("input", () => {
+  $("key").value = $("key").value.replace(/\D/g, "").slice(0, 44);
+});
+$("sendManual").addEventListener("click", () => returnKey($("key").value.trim()));
+window.addEventListener("pagehide", stopCamera);
+</script>
+</body>
+</html>
