@@ -10,7 +10,7 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f8fafc;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 14px calc(22px + env(safe-area-inset-bottom))}
 main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21px}.top p{margin:6px 0;color:var(--muted);font-size:13px;line-height:1.45}.panel{background:var(--panel);padding:14px;border-radius:16px;margin-bottom:12px}
 .camera{position:relative;background:#020617;border-radius:13px;overflow:hidden;min-height:260px}video{display:block;width:100%;min-height:260px;max-height:64vh;object-fit:cover} .guide{position:absolute;left:5%;right:5%;top:40%;height:20%;border:2px solid #22c55e;border-radius:8px;box-shadow:0 0 0 9999px #0005;pointer-events:none}.guide:after{content:'CENTRALIZE AS BARRAS NESTA FAIXA';position:absolute;top:-25px;left:0;right:0;text-align:center;font-size:10px;font-weight:800;letter-spacing:.7px;color:#bbf7d0;text-shadow:0 1px 3px #000}
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}button{border:0;border-radius:11px;padding:14px 10px;font-weight:800;font-size:14px;min-height:48px}.primary{background:var(--orange);color:white}.secondary{background:#334155;color:white}button:disabled{opacity:.45}.status{font-size:13px;line-height:1.5;color:#cbd5e1;min-height:38px}.status.ok{color:#86efac}.status.err{color:#fca5a5}.key{font-size:17px;letter-spacing:1px;word-break:break-all;font-weight:800;color:#86efac;margin-top:8px}.diag-title{display:flex;align-items:center;justify-content:space-between;gap:8px}.diag-list{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #334155;border-radius:10px;padding:10px;max-height:260px;overflow:auto;color:#cbd5e1}.diag-alert{padding:10px;border-radius:10px;background:#3b1720;color:#fecaca;font-size:13px;display:none;margin-top:8px}.diag-alert.show{display:block}.diag-ok{color:#86efac}.diag-bad{color:#fca5a5}.diag-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}input{width:100%;padding:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:white;font-size:15px;margin-top:8px}small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}button{border:0;border-radius:11px;padding:14px 10px;font-weight:800;font-size:14px;min-height:48px}.primary{background:var(--orange);color:white}.secondary{background:#334155;color:white}button:disabled{opacity:.45}.status{font-size:13px;line-height:1.5;color:#cbd5e1;min-height:38px}.status.ok{color:#86efac}.status.err{color:#fca5a5}.key{font-size:17px;letter-spacing:1px;word-break:break-all;font-weight:800;color:#86efac;margin-top:8px}.diag-title{display:flex;align-items:center;justify-content:space-between;gap:8px}.diag-list{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #334155;border-radius:10px;padding:10px;max-height:260px;overflow:auto;color:#cbd5e1}.diag-alert{padding:10px;border-radius:10px;background:#3b1720;color:#fecaca;font-size:13px;display:none;margin-top:8px}.diag-alert.show{display:block}.diag-ok{color:#86efac}.diag-bad{color:#fca5a5}.diag-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}.scan-meta{font-size:12px;color:#cbd5e1;margin-top:7px}input{width:100%;padding:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:white;font-size:15px;margin-top:8px}small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
 </style>
 </head>
 <body>
@@ -22,7 +22,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
 </section>
 <section class="panel">
  <div id="status" class="status">Toque em “Ativar câmera”. Permita o acesso à câmera.</div>
- <div id="key" class="key"></div>
+ <div id="key" class="key"></div><div id="scanMeta" class="scan-meta">Leituras tentadas: 0 | Códigos não encontrados: 0</div>
  <div class="actions"><button class="primary" id="returnBtn" disabled>Enviar para o app</button><button class="secondary" id="copyBtn" disabled>Copiar chave</button></div>
 </section>
 <section class="panel" id="diagnosticsPanel">
@@ -49,6 +49,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
  const returnUrl=params.get('return')||params.get('returnUrl')||'';
  let reader=null, stream=null, running=false, currentKey='', starting=false, lastMessageAt=0, scanTimer=null, diagTimer=null, diagLines=[], diagErrors=[], lastVideoTime=-1, videoAdvancing=false, scanAttempts=0, decodeMisses=0, lastDecodeAt='nunca';
  const scanCanvas=document.createElement('canvas'); const scanCtx=scanCanvas.getContext('2d',{willReadFrequently:true});
+ const workCanvas=document.createElement('canvas'); const workCtx=workCanvas.getContext('2d',{willReadFrequently:true}); let scanBusy=false, lastDiagRun=0;
  function setStatus(msg,kind=''){ $('status').textContent=msg; $('status').className='status'+(kind?' '+kind:''); }
 
  const diagLog=$('diagLog'), diagAlert=$('diagAlert'), diagState=$('diagState');
@@ -70,7 +71,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
    if(!window.ZXing)logDiag('Biblioteca','ZXing não está carregada neste momento.',true);
  }
  async function runDiagnostics(){
-   diagLines=[];diagErrors=[];diagAlert.classList.remove('show');diagAlert.textContent='';
+   diagLines=[];diagErrors=[];diagAlert.classList.remove('show');diagAlert.textContent='';lastDiagRun=Date.now();
    diagState.textContent='Executando';diagState.className='';
    collectBaseDiagnostics();
    if(!navigator.mediaDevices?.getUserMedia){diagState.textContent='Falha';return;}
@@ -104,6 +105,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
    }
    if(running && !videoAdvancing)logDiag('Vídeo parado','O tempo do vídeo não avançou durante a observação.',true);
    if(reader)logDiag('Leitor',`ZXing carregado; scanner ativo=${running}; tentativas=${scanAttempts}; sem leitura=${decodeMisses}; última tentativa=${lastDecodeAt}`);
+   logDiag('Decodificação CODE 128',`tentativas=${scanAttempts}; sem resultado=${decodeMisses}; ocupado=${scanBusy}`);
    if(diagErrors.length===0){diagState.textContent='Sem erro detectado';diagState.className='diag-ok';}
    else {diagState.textContent=`${diagErrors.length} alerta(s)`;diagState.className='diag-bad';}
  }
@@ -128,6 +130,8 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
     `Vídeo: readyState=${video.readyState}; paused=${video.paused}; ${video.videoWidth}x${video.videoHeight}; currentTime=${video.currentTime}`,
     `Câmera ativa: ${!!stream}; scanner ativo: ${running}`,
     `Erros: ${diagErrors.length}`,
+    `Tentativas de decodificação: ${scanAttempts}; quadros sem leitura: ${decodeMisses}; última tentativa: ${lastDecodeAt}`,
+    `Leitor: ${reader ? 'inicializado' : 'não inicializado'}; processamento ocupado: ${scanBusy}`,
     ...diagLines,
     ...diagErrors.map(e=>'ERRO: '+e)
    ];
@@ -155,7 +159,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
    const key=extractKey(raw);
    if(!key){const now=Date.now();if(now-lastMessageAt>1800){setStatus('Código detectado, mas não retornou 44 dígitos. Ajuste distância e foco.','err');lastMessageAt=now;}return;}
    if(!validNfeKey(key)){setStatus('Leitura parcial ou chave inválida. Mantenha a câmera firme e tente novamente.','err');return;}
-   currentKey=key;$('key').textContent=key;$('manualKey').value=key;$('returnBtn').disabled=false;$('copyBtn').disabled=false;
+   currentKey=key;$('key').textContent=key;$('manualKey').value=key;$('scanMeta').textContent=`Chave lida após ${scanAttempts} tentativas.`;$('returnBtn').disabled=false;$('copyBtn').disabled=false;
    setStatus('Chave NF-e lida e validada!','ok');if(navigator.vibrate)navigator.vibrate(100);stopCamera(false);
  }
  async function loadReader(){
@@ -170,31 +174,68 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
    try{
      if(!navigator.mediaDevices?.getUserMedia)throw new Error('Abra esta página em HTTPS no Chrome ou Safari para liberar a câmera.');
      await loadReader();
-     const constraints={audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:30}}};
+     const constraints={audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:24,max:30}}};
      stream=await navigator.mediaDevices.getUserMedia(constraints);
      video.srcObject=stream;await video.play();
      const track=stream.getVideoTracks()[0];
      if(track?.applyConstraints){try{await track.applyConstraints({advanced:[{focusMode:'continuous'}]});}catch(e){}}
      running=true;$('stopBtn').disabled=false;
-     setStatus('Câmera ativa. Enquadre a faixa inteira do código de barras dentro do retângulo verde.','');
+     setStatus(`Câmera ativa: ${video.videoWidth}×${video.videoHeight}. Inicializando leitura CODE 128…`,'');
      startVideoWatch(); await new Promise(resolve=>setTimeout(resolve,2200)); await runDiagnostics(); setTimeout(()=>{if(running)runDiagnostics();},2500); setTimeout(()=>{if(running)runDiagnostics();},6500);
-     // Analisa uma faixa central ampliada, onde o usuário posiciona o código.
+     // Varre a imagem inteira e recortes centrais em várias versões processadas.
+     // O leitor continua limitado a CODE 128.
+     setStatus('Câmera ativa. Procurando código CODE 128. Mantenha a faixa inteira visível e aproxime até as barras ficarem nítidas.','');
      scanTimer=setInterval(()=>{
-       if(!running||currentKey||video.readyState<2||!video.videoWidth)return;
-       scanAttempts++; lastDecodeAt=new Date().toLocaleTimeString();
-       const sx=Math.round(video.videoWidth*0.04), sy=Math.round(video.videoHeight*0.34);
-       const sw=Math.round(video.videoWidth*0.92), sh=Math.round(video.videoHeight*0.32);
-       scanCanvas.width=sw*2; scanCanvas.height=sh*2;
-       scanCtx.drawImage(video,sx,sy,sw,sh,0,0,scanCanvas.width,scanCanvas.height);
+       if(!running||currentKey||scanBusy||video.readyState<2||!video.videoWidth)return;
+       scanBusy=true;
        try{
-         const result=reader.decodeFromCanvas(scanCanvas);
-         if(result && result.getBarcodeFormat()===ZXing.BarcodeFormat.CODE_128)accept(result.getText()); else decodeMisses++;
-       }catch(err){
-         if(err instanceof ZXing.NotFoundException || err instanceof ZXing.ChecksumException || err instanceof ZXing.FormatException){decodeMisses++;} else {
-           const now=Date.now();if(now-lastMessageAt>3000){setStatus('Leitura em andamento. Centralize as barras no retângulo e ajuste o foco.','');lastMessageAt=now;}
+         scanAttempts++; lastDecodeAt=new Date().toLocaleTimeString();
+         const vw=video.videoWidth, vh=video.videoHeight;
+         const regions=[
+           {x:0,y:0,w:vw,h:vh,label:'quadro inteiro'},
+           {x:0.02,y:0.20,w:0.96,h:0.62,label:'região central ampla'},
+           {x:0.02,y:0.32,w:0.96,h:0.38,label:'faixa central'},
+           {x:0.02,y:0.38,w:0.96,h:0.25,label:'faixa estreita'}
+         ];
+         let found=false;
+         for(const region of regions){
+           const sx=Math.round(region.x*vw), sy=Math.round(region.y*vh);
+           const sw=Math.max(1,Math.round(region.w*vw)), sh=Math.max(1,Math.round(region.h*vh));
+           // Limita tamanho para não sobrecarregar aparelhos móveis.
+           const scale=Math.min(2,1800/sw,900/sh);
+           const cw=Math.max(1,Math.round(sw*scale)), ch=Math.max(1,Math.round(sh*scale));
+           scanCanvas.width=cw; scanCanvas.height=ch;
+           scanCtx.drawImage(video,sx,sy,sw,sh,0,0,cw,ch);
+           // Primeira tentativa: imagem colorida original ampliada.
+           try{
+             const result=reader.decodeFromCanvas(scanCanvas);
+             if(result&&result.getBarcodeFormat()===ZXing.BarcodeFormat.CODE_128){accept(result.getText());found=true;break;}
+           }catch(err){if(!(err instanceof ZXing.NotFoundException||err instanceof ZXing.ChecksumException||err instanceof ZXing.FormatException)){logDiag('Erro ZXing',err.message||String(err),true);}}
+           // Segunda tentativa: escala de cinza com contraste aumentado.
+           workCanvas.width=cw;workCanvas.height=ch;
+           workCtx.drawImage(scanCanvas,0,0);
+           const image=workCtx.getImageData(0,0,cw,ch), data=image.data;
+           let min=255,max=0;
+           for(let i=0;i<data.length;i+=4){const gray=(data[i]*0.299+data[i+1]*0.587+data[i+2]*0.114);if(gray<min)min=gray;if(gray>max)max=gray;}
+           const contrast=max>min?255/(max-min):1;
+           for(let i=0;i<data.length;i+=4){
+             const gray=(data[i]*0.299+data[i+1]*0.587+data[i+2]*0.114);
+             const v=Math.max(0,Math.min(255,(gray-min)*contrast));
+             data[i]=data[i+1]=data[i+2]=v;
+           }
+           workCtx.putImageData(image,0,0);
+           try{
+             const result=reader.decodeFromCanvas(workCanvas);
+             if(result&&result.getBarcodeFormat()===ZXing.BarcodeFormat.CODE_128){accept(result.getText());found=true;break;}
+           }catch(err){if(!(err instanceof ZXing.NotFoundException||err instanceof ZXing.ChecksumException||err instanceof ZXing.FormatException)){logDiag('Erro ZXing processado',err.message||String(err),true);}}
          }
-       }
-     },220);
+         if(!found){decodeMisses++;$('scanMeta').textContent=`Leituras tentadas: ${scanAttempts} | Quadros sem leitura: ${decodeMisses}`;
+           const now=Date.now();
+           if(now-lastMessageAt>4500){setStatus(`Procurando CODE 128… ${scanAttempts} tentativas. Deixe todas as barras visíveis, sem cortar as extremidades.`, '');lastMessageAt=now;}
+         }
+       }catch(e){logDiag('Falha no processamento do quadro',e.message||String(e),true);setStatus('Erro ao analisar a imagem: '+(e.message||e),'err');}
+       finally{scanBusy=false;}
+     },500);
    }catch(e){stopCamera(false);setStatus('Não foi possível iniciar: '+(e.message||e),'err');}
    finally{starting=false;$('startBtn').disabled=false;}
  }
