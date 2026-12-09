@@ -10,12 +10,12 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f8fafc;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 14px calc(22px + env(safe-area-inset-bottom))}
 main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21px}.top p{margin:6px 0;color:var(--muted);font-size:13px;line-height:1.45}.panel{background:var(--panel);padding:14px;border-radius:16px;margin-bottom:12px}
 .camera{position:relative;background:#020617;border-radius:13px;overflow:hidden;min-height:260px}video{display:block;width:100%;min-height:260px;max-height:64vh;object-fit:cover} .guide{position:absolute;left:5%;right:5%;top:40%;height:20%;border:2px solid #22c55e;border-radius:8px;box-shadow:0 0 0 9999px #0005;pointer-events:none}.guide:after{content:'CENTRALIZE AS BARRAS NESTA FAIXA';position:absolute;top:-25px;left:0;right:0;text-align:center;font-size:10px;font-weight:800;letter-spacing:.7px;color:#bbf7d0;text-shadow:0 1px 3px #000}
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}button{border:0;border-radius:11px;padding:14px 10px;font-weight:800;font-size:14px;min-height:48px}.primary{background:var(--orange);color:white}.secondary{background:#334155;color:white}button:disabled{opacity:.45}.status{font-size:13px;line-height:1.5;color:#cbd5e1;min-height:38px}.status.ok{color:#86efac}.status.err{color:#fca5a5}.key{font-size:17px;letter-spacing:1px;word-break:break-all;font-weight:800;color:#86efac;margin-top:8px}input{width:100%;padding:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:white;font-size:15px;margin-top:8px}small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}button{border:0;border-radius:11px;padding:14px 10px;font-weight:800;font-size:14px;min-height:48px}.primary{background:var(--orange);color:white}.secondary{background:#334155;color:white}button:disabled{opacity:.45}.status{font-size:13px;line-height:1.5;color:#cbd5e1;min-height:38px}.status.ok{color:#86efac}.status.err{color:#fca5a5}.key{font-size:17px;letter-spacing:1px;word-break:break-all;font-weight:800;color:#86efac;margin-top:8px}.diag-title{display:flex;align-items:center;justify-content:space-between;gap:8px}.diag-list{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #334155;border-radius:10px;padding:10px;max-height:260px;overflow:auto;color:#cbd5e1}.diag-alert{padding:10px;border-radius:10px;background:#3b1720;color:#fecaca;font-size:13px;display:none;margin-top:8px}.diag-alert.show{display:block}.diag-ok{color:#86efac}.diag-bad{color:#fca5a5}.diag-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}input{width:100%;padding:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:white;font-size:15px;margin-top:8px}small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
 </style>
 </head>
 <body>
 <main>
-<header class="top"><b>Leitor de código de barras NF-e</b><p>Leitura ao vivo exclusivamente do código linear CODE 128 da DANFE. Não lê QR Code nem usa OCR. Se não reconhecer, o leitor informa o estado da câmera e orienta o ajuste.</p></header>
+<header class="top"><b>Leitor de código de barras NF-e</b><p>Leitura ao vivo exclusivamente do código linear CODE 128 da DANFE. Não lê QR Code nem usa OCR.</p></header>
 <section class="panel">
  <div class="camera"><video id="video" muted playsinline autoplay></video><div class="guide"></div></div>
  <div class="actions"><button class="primary" id="startBtn">Ativar câmera</button><button class="secondary" id="stopBtn" disabled>Parar câmera</button></div>
@@ -24,6 +24,16 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
  <div id="status" class="status">Toque em “Ativar câmera”. Permita o acesso à câmera.</div>
  <div id="key" class="key"></div>
  <div class="actions"><button class="primary" id="returnBtn" disabled>Enviar para o app</button><button class="secondary" id="copyBtn" disabled>Copiar chave</button></div>
+</section>
+<section class="panel" id="diagnosticsPanel">
+ <div class="diag-title"><b>Diagnóstico automático do aparelho</b><span id="diagState" class="diag-ok">Aguardando</span></div>
+ <div id="diagAlert" class="diag-alert"></div>
+ <div id="diagLog" class="diag-list">Aguardando início dos testes...</div>
+ <div class="diag-actions">
+  <button class="secondary" id="diagRunBtn">Testar novamente</button>
+  <button class="primary" id="diagSendBtn">Copiar relatório para enviar</button>
+ </div>
+ <small>O relatório inclui navegador, câmera, resolução, estado do vídeo, imagem recebida, biblioteca e erros. Não inclui fotos nem gravações.</small>
 </section>
 <section class="panel">
  <b>Entrada manual de emergência</b><input id="manualKey" inputmode="numeric" maxlength="44" placeholder="Digite os 44 dígitos da chave"><button class="secondary" id="manualBtn" style="width:100%;margin-top:9px">Validar chave</button>
@@ -37,8 +47,102 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
  const $=id=>document.getElementById(id), video=$('video');
  const params=new URLSearchParams(location.search);
  const returnUrl=params.get('return')||params.get('returnUrl')||'';
- let reader=null, stream=null, running=false, currentKey='', starting=false, lastMessageAt=0, decodeControls=null, diagnosticTimer=null, framesSeen=0, lastDecodeAt=0;
+ let reader=null, stream=null, running=false, currentKey='', starting=false, lastMessageAt=0, scanTimer=null, diagTimer=null, diagLines=[], diagErrors=[], lastVideoTime=-1, videoAdvancing=false, scanAttempts=0, decodeMisses=0, lastDecodeAt='nunca';
+ const scanCanvas=document.createElement('canvas'); const scanCtx=scanCanvas.getContext('2d',{willReadFrequently:true});
  function setStatus(msg,kind=''){ $('status').textContent=msg; $('status').className='status'+(kind?' '+kind:''); }
+
+ const diagLog=$('diagLog'), diagAlert=$('diagAlert'), diagState=$('diagState');
+ function logDiag(label, detail, bad=false){
+   const line=`[${new Date().toLocaleTimeString()}] ${label}: ${detail}`;
+   diagLines.push(line); if(diagLines.length>100)diagLines.shift();
+   diagLog.textContent=diagLines.join('\n');
+   if(bad){diagErrors.push(line);diagAlert.textContent='ATENÇÃO: '+label+' — '+detail;diagAlert.classList.add('show');diagState.textContent='ERRO DETECTADO';diagState.className='diag-bad';}
+   else if(!diagErrors.length){diagState.textContent='Testes em andamento';diagState.className='diag-ok';}
+ }
+ function collectBaseDiagnostics(){
+   logDiag('Navegador',navigator.userAgent||'não identificado');
+   logDiag('HTTPS/contexto seguro',String(window.isSecureContext));
+   logDiag('API de câmera',String(!!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)));
+   logDiag('ZXing',String(!!window.ZXing));
+   logDiag('Visibilidade da página',document.visibilityState);
+   if(!window.isSecureContext)logDiag('Contexto inseguro','A câmera exige HTTPS ou localhost.',true);
+   if(!navigator.mediaDevices?.getUserMedia)logDiag('Câmera indisponível','getUserMedia não existe neste navegador/contexto.',true);
+   if(!window.ZXing)logDiag('Biblioteca','ZXing não está carregada neste momento.',true);
+ }
+ async function runDiagnostics(){
+   diagLines=[];diagErrors=[];diagAlert.classList.remove('show');diagAlert.textContent='';
+   diagState.textContent='Executando';diagState.className='';
+   collectBaseDiagnostics();
+   if(!navigator.mediaDevices?.getUserMedia){diagState.textContent='Falha';return;}
+   try{
+     const devices=await navigator.mediaDevices.enumerateDevices();
+     const cams=devices.filter(d=>d.kind==='videoinput');
+     logDiag('Câmeras encontradas',`${cams.length}${cams.length?': '+cams.map((d,i)=>d.label||`Câmera ${i+1}`).join(' | '):''}`);
+     if(!cams.length)logDiag('Dispositivos de vídeo','Nenhuma câmera listada. Verifique permissão e conexão.',true);
+   }catch(e){logDiag('Listagem de câmeras',e.message||String(e),true);}
+   if(stream){
+     const track=stream.getVideoTracks()[0];
+     if(track){
+       const settings=track.getSettings?track.getSettings():{};
+       logDiag('Track da câmera',`${track.readyState}; enabled=${track.enabled}; muted=${track.muted}`);
+       logDiag('Configuração real',JSON.stringify(settings));
+       if(track.readyState!=='live')logDiag('Track','A faixa de vídeo não está ativa.',true);
+       if(track.getCapabilities){try{const caps=track.getCapabilities();logDiag('Capacidades',JSON.stringify({width:caps.width,height:caps.height,focusMode:caps.focusMode,zoom:caps.zoom}));}catch(e){logDiag('Capacidades',e.message||String(e));}}
+     }else logDiag('Track da câmera','Nenhuma faixa de vídeo ativa.',true);
+   }else logDiag('Stream','A câmera ainda não foi iniciada.');
+   logDiag('Vídeo',`readyState=${video.readyState}; paused=${video.paused}; dimensions=${video.videoWidth}x${video.videoHeight}; currentTime=${video.currentTime.toFixed(2)}`);
+   if(running && (video.readyState<2||!video.videoWidth||!video.videoHeight))logDiag('Quadros de vídeo','O navegador não está entregando dimensões/quadros ao elemento de vídeo.',true);
+   if(running && video.videoWidth && video.videoHeight){
+     try{
+       const c=document.createElement('canvas');c.width=64;c.height=48;
+       const x=c.getContext('2d',{willReadFrequently:true});x.drawImage(video,0,0,64,48);
+       const data=x.getImageData(0,0,64,48).data;let sum=0,min=255,max=0;
+       for(let i=0;i<data.length;i+=4){const v=(data[i]+data[i+1]+data[i+2])/3;sum+=v;min=Math.min(min,v);max=Math.max(max,v);}
+       const avg=sum/(data.length/4);logDiag('Imagem recebida',`brilho médio=${avg.toFixed(1)}; variação=${(max-min).toFixed(1)}`);
+       if(max-min<3 || avg<2)logDiag('Imagem preta','O vídeo existe, mas os pixels recebidos estão praticamente pretos.',true);
+     }catch(e){logDiag('Teste de pixels',e.message||String(e),true);}
+   }
+   if(running && !videoAdvancing)logDiag('Vídeo parado','O tempo do vídeo não avançou durante a observação.',true);
+   if(reader)logDiag('Leitor',`ZXing carregado; scanner ativo=${running}; tentativas=${scanAttempts}; sem leitura=${decodeMisses}; última tentativa=${lastDecodeAt}`);
+   if(diagErrors.length===0){diagState.textContent='Sem erro detectado';diagState.className='diag-ok';}
+   else {diagState.textContent=`${diagErrors.length} alerta(s)`;diagState.className='diag-bad';}
+ }
+ function startVideoWatch(){
+   if(diagTimer)clearInterval(diagTimer);
+   lastVideoTime=video.currentTime;videoAdvancing=false;
+   diagTimer=setInterval(()=>{
+     if(!running)return;
+     if(video.currentTime>lastVideoTime+0.02)videoAdvancing=true;
+     lastVideoTime=video.currentTime;
+     if(!video.videoWidth||video.readyState<2)logDiag('Quadros','Aguardando o primeiro quadro de vídeo...');
+   },1000);
+ }
+ function buildReport(){
+   const report=[
+    'RELATÓRIO DE DIAGNÓSTICO — SCANNER NF-e',
+    `Data: ${new Date().toISOString()}`,
+    `URL: ${location.href}`,
+    `Navegador: ${navigator.userAgent}`,
+    `Tela: ${screen.width}x${screen.height}; DPR=${devicePixelRatio}`,
+    `HTTPS: ${window.isSecureContext}`,
+    `Vídeo: readyState=${video.readyState}; paused=${video.paused}; ${video.videoWidth}x${video.videoHeight}; currentTime=${video.currentTime}`,
+    `Câmera ativa: ${!!stream}; scanner ativo: ${running}`,
+    `Erros: ${diagErrors.length}`,
+    ...diagLines,
+    ...diagErrors.map(e=>'ERRO: '+e)
+   ];
+   return report.join('\n');
+ }
+ async function sendDiagnosticReport(){
+   const report=buildReport();
+   try{await navigator.clipboard.writeText(report);diagAlert.textContent='Relatório copiado. Cole-o aqui na conversa.';diagAlert.classList.add('show');}
+   catch(e){
+     const blob=new Blob([report],{type:'text/plain;charset=utf-8'});
+     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='diagnostico-scanner-nfe.txt';a.click();URL.revokeObjectURL(a.href);
+     diagAlert.textContent='Não foi possível copiar. O relatório .txt foi baixado para você enviar.';diagAlert.classList.add('show');
+   }
+ }
+
  function validNfeKey(k){
    if(!/^\d{44}$/.test(k)) return false;
    let sum=0,weight=2;
@@ -62,49 +166,41 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
    reader=new ZXing.BrowserMultiFormatReader(hints,180);
  }
  async function startCamera(){
-   if(running||starting)return;starting=true;$('startBtn').disabled=true;framesSeen=0;lastDecodeAt=Date.now();
-   setStatus('Carregando o decodificador CODE 128...');
+   if(running||starting)return;starting=true;$('startBtn').disabled=true;setStatus('Preparando leitor CODE 128...');
    try{
-     if(!window.isSecureContext)throw new Error('Página sem HTTPS seguro. Abra o endereço publicado em https://.');
-     if(!navigator.mediaDevices?.getUserMedia)throw new Error('Este navegador não liberou getUserMedia. Use Chrome atualizado e permita a câmera nas configurações do site.');
+     if(!navigator.mediaDevices?.getUserMedia)throw new Error('Abra esta página em HTTPS no Chrome ou Safari para liberar a câmera.');
      await loadReader();
-     const constraints={audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}};
+     const constraints={audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:30}}};
      stream=await navigator.mediaDevices.getUserMedia(constraints);
-     video.srcObject=stream;video.setAttribute('playsinline','');video.muted=true;
-     await video.play();
+     video.srcObject=stream;await video.play();
      const track=stream.getVideoTracks()[0];
-     if(track?.applyConstraints){
-       try{await track.applyConstraints({advanced:[{focusMode:'continuous'}]});}catch(e){}
-       try{const caps=track.getCapabilities?.();if(caps?.zoom){const z=Math.min(caps.zoom.max,Math.max(caps.zoom.min,2));await track.applyConstraints({advanced:[{zoom:z}]});}}catch(e){}
-     }
-     const settings=track?.getSettings?.()||{};
+     if(track?.applyConstraints){try{await track.applyConstraints({advanced:[{focusMode:'continuous'}]});}catch(e){}}
      running=true;$('stopBtn').disabled=false;
-     const resolution=(settings.width&&settings.height)?`${settings.width}×${settings.height}`:'resolução não informada';
-     const cameraName=track?.label||'câmera traseira';
-     setStatus(`Câmera ativa (${cameraName}; ${resolution}). Leitor analisando a imagem continuamente. Coloque somente a faixa de barras dentro da área verde, inteira e bem focada.`, '');
-     // A API contínua do ZXing faz a captura/decodificação dos frames do vídeo,
-     // sem abrir uma segunda câmera nem depender de um timer manual.
-     decodeControls=await reader.decodeFromVideoElementContinuously(video,(result,err)=>{
-       if(!running||currentKey)return;
-       framesSeen++;
-       if(result){
-         lastDecodeAt=Date.now();
-         if(result.getBarcodeFormat()===ZXing.BarcodeFormat.CODE_128){accept(result.getText());return;}
+     setStatus('Câmera ativa. Enquadre a faixa inteira do código de barras dentro do retângulo verde.','');
+     startVideoWatch(); await new Promise(resolve=>setTimeout(resolve,2200)); await runDiagnostics(); setTimeout(()=>{if(running)runDiagnostics();},2500); setTimeout(()=>{if(running)runDiagnostics();},6500);
+     // Analisa uma faixa central ampliada, onde o usuário posiciona o código.
+     scanTimer=setInterval(()=>{
+       if(!running||currentKey||video.readyState<2||!video.videoWidth)return;
+       scanAttempts++; lastDecodeAt=new Date().toLocaleTimeString();
+       const sx=Math.round(video.videoWidth*0.04), sy=Math.round(video.videoHeight*0.34);
+       const sw=Math.round(video.videoWidth*0.92), sh=Math.round(video.videoHeight*0.32);
+       scanCanvas.width=sw*2; scanCanvas.height=sh*2;
+       scanCtx.drawImage(video,sx,sy,sw,sh,0,0,scanCanvas.width,scanCanvas.height);
+       try{
+         const result=reader.decodeFromCanvas(scanCanvas);
+         if(result && result.getBarcodeFormat()===ZXing.BarcodeFormat.CODE_128)accept(result.getText()); else decodeMisses++;
+       }catch(err){
+         if(err instanceof ZXing.NotFoundException || err instanceof ZXing.ChecksumException || err instanceof ZXing.FormatException){decodeMisses++;} else {
+           const now=Date.now();if(now-lastMessageAt>3000){setStatus('Leitura em andamento. Centralize as barras no retângulo e ajuste o foco.','');lastMessageAt=now;}
+         }
        }
-       // Não exibe NotFound/Checksum a cada quadro; isso é normal enquanto procura.
-     });
-     diagnosticTimer=setTimeout(()=>{
-       if(!running||currentKey)return;
-       const now=Date.now();
-       setStatus(`A câmera está funcionando (${resolution}), mas nenhum CODE 128 foi reconhecido ainda. Isso não indica bloqueio da câmera. Confira se a faixa inteira está dentro do retângulo, aproxime até as barras ficarem nítidas e toque na tela sobre o código para focar.`, 'err');
-     },6500);
-   }catch(e){stopCamera(false);setStatus('Falha ao iniciar o leitor: '+(e?.message||String(e)), 'err');}
+     },220);
+   }catch(e){stopCamera(false);setStatus('Não foi possível iniciar: '+(e.message||e),'err');}
    finally{starting=false;$('startBtn').disabled=false;}
  }
  function stopCamera(show=true){
    running=false;
-   if(diagnosticTimer){clearTimeout(diagnosticTimer);diagnosticTimer=null;}
-   try{if(decodeControls?.stop)decodeControls.stop();}catch(e){} decodeControls=null;
+   if(scanTimer){clearInterval(scanTimer);scanTimer=null;} if(diagTimer){clearInterval(diagTimer);diagTimer=null;}
    try{if(reader)reader.reset();}catch(e){}
    if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
    video.pause();video.srcObject=null;$('stopBtn').disabled=true;$('startBtn').disabled=false;
@@ -112,6 +208,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
  }
  function manual(){const k=$('manualKey').value.replace(/\D/g,'');if(!validNfeKey(k)){setStatus('Chave inválida. Confira os 44 dígitos e o dígito verificador.','err');return;}currentKey=k;$('key').textContent=k;$('returnBtn').disabled=false;$('copyBtn').disabled=false;setStatus('Chave manual validada.','ok');}
  function returnKey(){if(!currentKey)return;if(!returnUrl){setStatus('Falta o endereço de retorno do aplicativo. Copie a chave e cole no app.','err');return;}try{const target=new URL(returnUrl,location.href);target.searchParams.set('key',currentKey);location.href=target.toString();}catch(e){setStatus('Endereço de retorno inválido. Copie a chave e cole no app.','err');}}
+ $('diagRunBtn').addEventListener('click',runDiagnostics);$('diagSendBtn').addEventListener('click',sendDiagnosticReport);
  $('startBtn').addEventListener('click',startCamera);$('stopBtn').addEventListener('click',()=>stopCamera(true));$('manualBtn').addEventListener('click',manual);$('returnBtn').addEventListener('click',returnKey);
  $('copyBtn').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(currentKey);setStatus('Chave copiada.','ok');}catch(e){setStatus('Selecione e copie a chave exibida.','err');}});
  $('manualKey').addEventListener('input',()=>{$('manualKey').value=$('manualKey').value.replace(/\D/g,'').slice(0,44);});
