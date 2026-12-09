@@ -104,7 +104,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
      }catch(e){logDiag('Teste de pixels',e.message||String(e),true);}
    }
    if(running && !videoAdvancing)logDiag('Vídeo parado','O tempo do vídeo não avançou durante a observação.',true);
-   if(reader)logDiag('Leitor',`ZXing carregado; scanner ativo=${running}; tentativas=${scanAttempts}; sem leitura=${decodeMisses}; última tentativa=${lastDecodeAt}`);
+   if(reader)logDiag('Leitor',`ZXing MultiFormatReader; scanner ativo=${running}; tentativas=${scanAttempts}; sem leitura=${decodeMisses}; última tentativa=${lastDecodeAt}`);
    logDiag('Decodificação CODE 128',`tentativas=${scanAttempts}; sem resultado=${decodeMisses}; ocupado=${scanBusy}`);
    if(diagErrors.length===0){diagState.textContent='Sem erro detectado';diagState.className='diag-ok';}
    else {diagState.textContent=`${diagErrors.length} alerta(s)`;diagState.className='diag-bad';}
@@ -162,12 +162,24 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
    currentKey=key;$('key').textContent=key;$('manualKey').value=key;$('scanMeta').textContent=`Chave lida após ${scanAttempts} tentativas.`;$('returnBtn').disabled=false;$('copyBtn').disabled=false;
    setStatus('Chave NF-e lida e validada!','ok');if(navigator.vibrate)navigator.vibrate(100);stopCamera(false);
  }
+ function decodeCanvas(canvas){
+   const ctx=canvas.getContext('2d',{willReadFrequently:true});
+   const image=ctx.getImageData(0,0,canvas.width,canvas.height);
+   const source=new ZXing.RGBLuminanceSource(image.data,canvas.width,canvas.height);
+   const bitmap=new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source));
+   const coreReader=new ZXing.MultiFormatReader();
+   const hints=new Map();
+   hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.CODE_128]);
+   hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
+   coreReader.setHints(hints);
+   return coreReader.decode(bitmap);
+ }
  async function loadReader(){
    if(!window.ZXing) throw new Error('A biblioteca ZXing não carregou. Verifique a internet e atualize a página.');
-   if(!ZXing.BrowserMultiFormatReader||!ZXing.BarcodeFormat||!ZXing.DecodeHintType)throw new Error('Versão da biblioteca ZXing incompatível.');
+   if(!ZXing.MultiFormatReader||!ZXing.RGBLuminanceSource||!ZXing.BinaryBitmap||!ZXing.HybridBinarizer||!ZXing.BarcodeFormat||!ZXing.DecodeHintType)throw new Error('A versão carregada do ZXing não oferece o decodificador de imagem necessário.');
    const hints=new Map();hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.CODE_128]);hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
    hints.set(ZXing.DecodeHintType.ASSUME_CODE_39_CHECK_DIGIT,false);
-   reader=new ZXing.BrowserMultiFormatReader(hints,180);
+   reader=new ZXing.MultiFormatReader(); reader.setHints(hints);
  }
  async function startCamera(){
    if(running||starting)return;starting=true;$('startBtn').disabled=true;setStatus('Preparando leitor CODE 128...');
@@ -208,7 +220,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
            scanCtx.drawImage(video,sx,sy,sw,sh,0,0,cw,ch);
            // Primeira tentativa: imagem colorida original ampliada.
            try{
-             const result=reader.decodeFromCanvas(scanCanvas);
+             const result=decodeCanvas(scanCanvas);
              if(result&&result.getBarcodeFormat()===ZXing.BarcodeFormat.CODE_128){accept(result.getText());found=true;break;}
            }catch(err){if(!(err instanceof ZXing.NotFoundException||err instanceof ZXing.ChecksumException||err instanceof ZXing.FormatException)){logDiag('Erro ZXing',err.message||String(err),true);}}
            // Segunda tentativa: escala de cinza com contraste aumentado.
@@ -225,7 +237,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
            }
            workCtx.putImageData(image,0,0);
            try{
-             const result=reader.decodeFromCanvas(workCanvas);
+             const result=decodeCanvas(workCanvas);
              if(result&&result.getBarcodeFormat()===ZXing.BarcodeFormat.CODE_128){accept(result.getText());found=true;break;}
            }catch(err){if(!(err instanceof ZXing.NotFoundException||err instanceof ZXing.ChecksumException||err instanceof ZXing.FormatException)){logDiag('Erro ZXing processado',err.message||String(err),true);}}
          }
