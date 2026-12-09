@@ -4,100 +4,91 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#111827">
-<title>Leitor de código de barras NF-e</title>
+<title>Leitor de chave NF-e (v3)</title>
 <style>
 :root{color-scheme:dark;--orange:#ee4d2d;--bg:#0f172a;--panel:#1e293b;--muted:#aab5c7}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f8fafc;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:env(safe-area-inset-top) 14px calc(20px + env(safe-area-inset-bottom))}
 main{max-width:560px;margin:auto}.top{padding:18px 4px}.top b{font-size:20px}.top p{margin:5px 0;color:var(--muted);font-size:13px}
 .panel{background:var(--panel);padding:14px;border-radius:16px;margin-bottom:12px}
-#reader{width:100%;min-height:260px;overflow:hidden;border-radius:12px;background:#050b16}
-#reader video{width:100%!important;max-height:58vh!important;object-fit:cover!important}
-#reader__dashboard_section_csr button{border:0;border-radius:9px;padding:10px;background:#334155;color:white}
+#viewport{width:100%;height:260px;overflow:hidden;border-radius:12px;background:#050b16;position:relative}
+#viewport video,#viewport canvas{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}
+.guide{position:absolute;top:50%;left:5%;right:5%;height:96px;transform:translateY(-50%);border:2px solid #ee4d2d;border-radius:8px;box-shadow:0 0 0 9999px rgba(5,11,22,0.5);pointer-events:none;z-index:2}
+.guide::after{content:"";position:absolute;top:50%;left:0;right:0;height:2px;background:#ee4d2d}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}
-button{border:0;border-radius:11px;padding:14px 10px;font-weight:800;font-size:14px;min-height:48px;cursor:pointer}
-button:disabled{opacity:.45;cursor:not-allowed}
+button,.file-btn{border:0;border-radius:11px;padding:14px 10px;font-weight:800;font-size:14px;min-height:48px;cursor:pointer;display:flex;align-items:center;justify-content:center;text-align:center}
+button:disabled{opacity:0.45;cursor:not-allowed}
 .primary{background:var(--orange);color:white}.secondary{background:#334155;color:white}
 .status{font-size:13px;line-height:1.5;color:#cbd5e1;min-height:40px}
 .status.ok{color:#86efac}.status.err{color:#fca5a5}
 .key{font-size:17px;letter-spacing:1px;word-break:break-all;font-weight:800;color:#86efac;margin-top:6px}
-input{width:100%;padding:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:white;font-size:15px;margin-top:8px}
+input[type="text"],input:not([type]){width:100%;padding:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:white;font-size:15px;margin-top:8px}
 small{color:var(--muted);display:block;margin-top:6px}
+.badge{display:inline-block;background:#334155;color:#94a3b8;font-size:11px;padding:2px 7px;border-radius:6px;margin-left:6px;vertical-align:middle}
 </style>
 </head>
 <body>
 <main>
-  <header class="top"><b>Leitor de chave NF-e</b><p>Alinhe a faixa comprida do código de barras (Code 128) na horizontal dentro da área de leitura.</p></header>
+  <header class="top">
+    <b>Leitor de chave NF-e <span class="badge">v3</span></b>
+    <p>Aponte a câmera para o código de barras ou QR Code da nota, ou envie uma foto.</p>
+  </header>
+
   <section class="panel">
-    <div id="reader"></div>
+    <div id="viewport">
+      <div class="guide"></div>
+    </div>
     <div class="actions">
       <button class="primary" id="startBtn">Ativar câmera</button>
       <button class="secondary" id="stopBtn" disabled>Parar câmera</button>
     </div>
+    <label class="secondary file-btn" style="width:100%;margin-top:9px">
+      📷 Ler de foto ou imagem
+      <input type="file" id="fileInput" accept="image/*" capture="environment" hidden>
+    </label>
   </section>
+
   <section class="panel">
-    <div id="status" class="status">Toque em “Ativar câmera” para começar.</div>
+    <div id="status" class="status">Toque em “Ativar câmera” ou envie uma foto do código.</div>
     <div id="key" class="key"></div>
     <div class="actions">
       <button class="primary" id="returnBtn" disabled>Usar esta chave</button>
       <button class="secondary" id="copyBtn" disabled>Copiar chave</button>
     </div>
-    <button class="secondary" id="clearBtn" style="width:100%;margin-top:9px" disabled>Limpar / Ler outra nota</button>
   </section>
+
   <section class="panel">
     <b>Digitar chave manualmente</b>
     <input id="manualKey" inputmode="numeric" maxlength="44" placeholder="44 dígitos da chave de acesso">
     <button class="secondary" id="manualBtn" style="width:100%;margin-top:9px">Validar chave</button>
-    <small>Se a impressão estiver danificada ou com reflexo, informe os 44 dígitos manualmente.</small>
+    <small>Se a impressão estiver danificada, informe os 44 dígitos manualmente.</small>
   </section>
 </main>
+
 <script>
 (function(){
   const $ = id => document.getElementById(id);
   const params = new URLSearchParams(location.search);
   const returnUrl = params.get('return') || params.get('returnUrl') || '';
-  let scanner = null, running = false, currentKey = '', starting = false, handlingDecode = false;
-  let libraryPromise = null;
+  let running = false, currentKey = '', starting = false;
+  let quaggaPromise = null, nativeTimer = null;
 
   function status(message, kind) {
     $('status').textContent = message;
     $('status').className = 'status' + (kind ? ' ' + kind : '');
   }
 
-  function calcNfeCheckDigit(key43) {
-    let weight = 2;
-    let sum = 0;
-    for (let i = key43.length - 1; i >= 0; i--) {
-      sum += Number(key43[i]) * weight;
-      weight++;
-      if (weight > 9) weight = 2;
-    }
-    const mod = sum % 11;
-    return (mod === 0 || mod === 1) ? 0 : (11 - mod);
-  }
-
-  function isValidNfeKey(digits) {
-    if (!/^\d{44}$/.test(digits)) return false;
-    const expected = calcNfeCheckDigit(digits.slice(0, 43));
-    return Number(digits[43]) === expected;
-  }
-
-  function loadLibrary() {
-    if (typeof Html5Qrcode !== 'undefined') return Promise.resolve();
-    if (libraryPromise) return libraryPromise;
-    libraryPromise = new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';
-      script.async = true;
-      script.onload = () => typeof Html5Qrcode !== 'undefined'
-        ? resolve()
-        : reject(new Error('Biblioteca de leitura não inicializou.'));
-      script.onerror = () => {
-        libraryPromise = null;
-        reject(new Error('Não foi possível carregar a biblioteca. Verifique a internet.'));
-      };
-      document.head.appendChild(script);
+  function loadQuagga() {
+    if (typeof Quagga !== 'undefined') return Promise.resolve();
+    if (quaggaPromise) return quaggaPromise;
+    quaggaPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/@ericblade/quagga2@1.8.4/dist/quagga.min.js';
+      s.async = true;
+      s.onload = () => typeof Quagga !== 'undefined' ? resolve() : reject(new Error('Falha ao iniciar leitor.'));
+      s.onerror = () => { quaggaPromise = null; reject(new Error('Sem conexão para baixar o leitor.')); };
+      document.head.appendChild(s);
     });
-    return libraryPromise;
+    return quaggaPromise;
   }
 
   function extractKey(raw) {
@@ -108,110 +99,146 @@ small{color:var(--muted);display:block;margin-top:6px}
     return digits.length === 44 ? digits : '';
   }
 
-  function setKeyState(key, msg, kind) {
+  function acceptRaw(raw) {
+    if (currentKey) return true;
+    const key = extractKey(raw);
+    if (!key) return false;
     currentKey = key;
     $('key').textContent = key;
+    $('returnBtn').disabled = false;
+    $('copyBtn').disabled = false;
     $('manualKey').value = key;
-    $('returnBtn').disabled = !key;
-    $('copyBtn').disabled = !key;
-    $('clearBtn').disabled = !key;
-    status(msg, kind);
+    status('Chave de 44 dígitos identificada com sucesso!', 'ok');
+    if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
+    return true;
   }
 
-  async function applyContinuousFocus() {
-    const video = document.querySelector('#reader video');
-    if (!video || !video.srcObject) return;
-    const [track] = video.srcObject.getVideoTracks();
-    if (!track || typeof track.applyConstraints !== 'function') return;
-    try {
-      await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
-    } catch (_) {}
-  }
-
-  async function stop() {
-    if (!scanner || !running) return;
-    try {
-      await scanner.stop();
-      await scanner.clear();
-    } catch (_) {}
-    running = false;
-    $('startBtn').disabled = false;
-    $('stopBtn').disabled = true;
-  }
-
-  async function acceptRaw(raw) {
-    if (handlingDecode || currentKey) return;
-    handlingDecode = true;
-    try {
-      const key = extractKey(raw);
-      if (!key) {
-        status('Código detectado, mas não encontrei os 44 dígitos. Centralize a faixa de barras na horizontal.', 'err');
-        return;
-      }
-      if (!isValidNfeKey(key)) {
-        status('Leitura com dígito verificador divergente. Mantenha a nota reta e sem reflexo para tentar novamente.', 'err');
-        return;
-      }
-      if (navigator.vibrate) navigator.vibrate(80);
-      await stop();
-      setKeyState(key, 'Chave NF-e lida e validada com sucesso.', 'ok');
-    } finally {
-      handlingDecode = false;
-    }
+  function startNativeLoop() {
+    if (!('BarcodeDetector' in window)) return;
+    const detector = new BarcodeDetector({ formats: ['code_128', 'qr_code'] });
+    nativeTimer = setInterval(async () => {
+      if (!running || currentKey) return;
+      const video = $('viewport').querySelector('video');
+      if (!video || video.readyState < 2) return;
+      try {
+        const codes = await detector.detect(video);
+        for (const c of codes) {
+          if (c.rawValue && acceptRaw(c.rawValue)) break;
+        }
+      } catch (e) {}
+    }, 250);
   }
 
   async function start() {
     if (running || starting) return;
     starting = true;
+    currentKey = '';
+    $('key').textContent = '';
+    $('returnBtn').disabled = true;
+    $('copyBtn').disabled = true;
     $('startBtn').disabled = true;
-    status('Carregando leitor e iniciando câmera...');
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Este navegador não disponibiliza acesso à câmera. Use HTTPS no Chrome ou Safari.');
-      }
-      await loadLibrary();
+    status('Iniciando câmera...');
 
-      const formats = [
-        Html5QrcodeSupportedFormats.CODE_128,
-        Html5QrcodeSupportedFormats.QR_CODE
-      ];
-      scanner = new Html5Qrcode('reader', {
-        verbose: false,
-        useBarCodeDetectorIfSupported: false,
-        formatsToSupport: formats
+    try {
+      await loadQuagga();
+      await new Promise((resolve, reject) => {
+        Quagga.init({
+          inputStream: {
+            type: 'LiveStream',
+            target: $('viewport'),
+            constraints: {
+              facingMode: 'environment'
+            }
+          },
+          locator: {
+            patchSize: 'medium',
+            halfSample: true
+          },
+          numOfWorkers: 2,
+          frequency: 15,
+          decoder: {
+            readers: ['code_128_reader']
+          },
+          locate: true
+        }, err => err ? reject(err) : resolve());
       });
 
-      const containerWidth = Math.max(260, $('reader').clientWidth || 320);
-      const boxWidth = Math.min(480, Math.floor(containerWidth * 0.92));
-      const boxHeight = 110;
+      Quagga.onDetected(result => {
+        if (result && result.codeResult && result.codeResult.code) {
+          acceptRaw(result.codeResult.code);
+        }
+      });
 
-      await scanner.start(
-        { facingMode: 'environment' },
-        {
-          fps: 15,
-          qrbox: { width: boxWidth, height: boxHeight },
-          disableFlip: true,
-          videoConstraints: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          }
-        },
-        decodedText => { acceptRaw(decodedText); },
-        () => {}
-      );
-
+      Quagga.start();
       running = true;
       $('stopBtn').disabled = false;
-      await applyContinuousFocus();
-      status('Câmera ativa. Posicione a faixa longa do código de barras na horizontal dentro da área destacada, a cerca de 12–20 cm.');
+      startNativeLoop();
+      status('Câmera ativa. Se a imagem estiver escura ou sem foco, use o botão “Ler de foto ou imagem”.');
     } catch (e) {
-      status('Não foi possível iniciar a leitura: ' + (e && e.message ? e.message : e), 'err');
+      status('Erro na câmera: ' + (e && e.message ? e.message : e), 'err');
       $('startBtn').disabled = false;
     } finally {
       starting = false;
     }
   }
+
+  function stop() {
+    if (!running) return;
+    if (nativeTimer) { clearInterval(nativeTimer); nativeTimer = null; }
+    try {
+      Quagga.offDetected();
+      Quagga.stop();
+    } catch (e) {}
+    running = false;
+    $('startBtn').disabled = false;
+    $('stopBtn').disabled = true;
+    status('Câmera parada.');
+  }
+
+  // Leitura via arquivo de imagem ou foto tirada na hora
+  $('fileInput').addEventListener('change', async e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    currentKey = '';
+    $('key').textContent = '';
+    status('Analisando imagem...');
+    const url = URL.createObjectURL(file);
+
+    try {
+      // 1. Tenta leitor nativo do navegador primeiro
+      if ('BarcodeDetector' in window) {
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        const detector = new BarcodeDetector({ formats: ['code_128', 'qr_code'] });
+        const codes = await detector.detect(img);
+        for (const c of codes) {
+          if (c.rawValue && acceptRaw(c.rawValue)) {
+            URL.revokeObjectURL(url);
+            return;
+          }
+        }
+      }
+
+      // 2. Fallback para Quagga2 na imagem estática
+      await loadQuagga();
+      Quagga.decodeSingle({
+        src: url,
+        numOfWorkers: 0,
+        inputStream: { size: 1600 },
+        decoder: { readers: ['code_128_reader'] }
+      }, result => {
+        URL.revokeObjectURL(url);
+        if (result && result.codeResult && acceptRaw(result.codeResult.code)) return;
+        status('Não foi possível ler o código nessa foto. Tente tirar outra mais de perto e bem iluminada.', 'err');
+      });
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      status('Falha ao processar a imagem.', 'err');
+    } finally {
+      e.target.value = '';
+    }
+  });
 
   function validManual() {
     const digits = $('manualKey').value.replace(/\D/g, '');
@@ -219,15 +246,11 @@ small{color:var(--muted);display:block;margin-top:6px}
       status('A chave precisa conter exatamente 44 dígitos.', 'err');
       return;
     }
-    if (!isValidNfeKey(digits)) {
-      status('Atenção: o dígito verificador (44º dígito) não confere com os 43 primeiros dígitos.', 'err');
-      return;
-    }
-    setKeyState(digits, 'Chave de 44 dígitos validada.', 'ok');
-  }
-
-  function clearKey() {
-    setKeyState('', 'Chave limpa. Toque em “Ativar câmera” para ler outra nota.', '');
+    currentKey = digits;
+    $('key').textContent = digits;
+    $('returnBtn').disabled = false;
+    $('copyBtn').disabled = false;
+    status('Chave de 44 dígitos validada.', 'ok');
   }
 
   function returnKey() {
@@ -240,34 +263,22 @@ small{color:var(--muted);display:block;margin-top:6px}
       const target = new URL(returnUrl);
       target.searchParams.set('key', currentKey);
       location.href = target.toString();
-    } catch (_) {
+    } catch (e) {
       status('Endereço de retorno inválido. Copie a chave e cole no aplicativo.', 'err');
     }
   }
 
   $('startBtn').addEventListener('click', start);
-  $('stopBtn').addEventListener('click', async () => {
-    await stop();
-    status('Câmera parada.');
-  });
-  $('clearBtn').addEventListener('click', clearKey);
+  $('stopBtn').addEventListener('click', stop);
   $('manualBtn').addEventListener('click', validManual);
   $('returnBtn').addEventListener('click', returnKey);
   $('copyBtn').addEventListener('click', async () => {
     if (!currentKey) return;
-    try {
-      await navigator.clipboard.writeText(currentKey);
-      status('Chave copiada.', 'ok');
-    } catch (_) {
-      status('Não foi possível copiar automaticamente. Selecione a chave acima.', 'err');
-    }
+    try { await navigator.clipboard.writeText(currentKey); status('Chave copiada.', 'ok'); }
+    catch (e) { status('Não foi possível copiar automaticamente. Selecione a chave acima.', 'err'); }
   });
-  $('manualKey').addEventListener('input', () => {
-    $('manualKey').value = $('manualKey').value.replace(/\D/g, '').slice(0, 44);
-  });
-  window.addEventListener('pagehide', () => {
-    if (scanner && running) scanner.stop().catch(() => {});
-  });
+  $('manualKey').addEventListener('input', () => { $('manualKey').value = $('manualKey').value.replace(/\D/g, '').slice(0, 44); });
+  window.addEventListener('pagehide', stop);
 })();
 </script>
 </body>
