@@ -15,7 +15,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
 </head>
 <body>
 <main>
-<header class="top"><b>Leitor de código de barras NF-e</b><p>Leitura ao vivo exclusivamente do código linear CODE 128 da DANFE. Não lê QR Code nem usa OCR.</p></header>
+<header class="top"><b>Leitor de código de barras NF-e</b><p>Leitura ao vivo exclusivamente do código linear CODE 128 da DANFE. Não lê QR Code nem usa OCR. Se não reconhecer, o leitor informa o estado da câmera e orienta o ajuste.</p></header>
 <section class="panel">
  <div class="camera"><video id="video" muted playsinline autoplay></video><div class="guide"></div></div>
  <div class="actions"><button class="primary" id="startBtn">Ativar câmera</button><button class="secondary" id="stopBtn" disabled>Parar câmera</button></div>
@@ -37,8 +37,7 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
  const $=id=>document.getElementById(id), video=$('video');
  const params=new URLSearchParams(location.search);
  const returnUrl=params.get('return')||params.get('returnUrl')||'';
- let reader=null, stream=null, running=false, currentKey='', starting=false, lastMessageAt=0, scanTimer=null;
- const scanCanvas=document.createElement('canvas'); const scanCtx=scanCanvas.getContext('2d',{willReadFrequently:true});
+ let reader=null, stream=null, running=false, currentKey='', starting=false, lastMessageAt=0, decodeControls=null, diagnosticTimer=null, framesSeen=0, lastDecodeAt=0;
  function setStatus(msg,kind=''){ $('status').textContent=msg; $('status').className='status'+(kind?' '+kind:''); }
  function validNfeKey(k){
    if(!/^\d{44}$/.test(k)) return false;
@@ -63,39 +62,49 @@ main{max-width:600px;margin:auto}.top{padding:18px 4px 12px}.top b{font-size:21p
    reader=new ZXing.BrowserMultiFormatReader(hints,180);
  }
  async function startCamera(){
-   if(running||starting)return;starting=true;$('startBtn').disabled=true;setStatus('Preparando leitor CODE 128...');
+   if(running||starting)return;starting=true;$('startBtn').disabled=true;framesSeen=0;lastDecodeAt=Date.now();
+   setStatus('Carregando o decodificador CODE 128...');
    try{
-     if(!navigator.mediaDevices?.getUserMedia)throw new Error('Abra esta página em HTTPS no Chrome ou Safari para liberar a câmera.');
+     if(!window.isSecureContext)throw new Error('Página sem HTTPS seguro. Abra o endereço publicado em https://.');
+     if(!navigator.mediaDevices?.getUserMedia)throw new Error('Este navegador não liberou getUserMedia. Use Chrome atualizado e permita a câmera nas configurações do site.');
      await loadReader();
-     const constraints={audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:30}}};
+     const constraints={audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}};
      stream=await navigator.mediaDevices.getUserMedia(constraints);
-     video.srcObject=stream;await video.play();
+     video.srcObject=stream;video.setAttribute('playsinline','');video.muted=true;
+     await video.play();
      const track=stream.getVideoTracks()[0];
-     if(track?.applyConstraints){try{await track.applyConstraints({advanced:[{focusMode:'continuous'}]});}catch(e){}}
+     if(track?.applyConstraints){
+       try{await track.applyConstraints({advanced:[{focusMode:'continuous'}]});}catch(e){}
+       try{const caps=track.getCapabilities?.();if(caps?.zoom){const z=Math.min(caps.zoom.max,Math.max(caps.zoom.min,2));await track.applyConstraints({advanced:[{zoom:z}]});}}catch(e){}
+     }
+     const settings=track?.getSettings?.()||{};
      running=true;$('stopBtn').disabled=false;
-     setStatus('Câmera ativa. Enquadre a faixa inteira do código de barras dentro do retângulo verde.','');
-     // Analisa uma faixa central ampliada, onde o usuário posiciona o código.
-     scanTimer=setInterval(()=>{
-       if(!running||currentKey||video.readyState<2||!video.videoWidth)return;
-       const sx=Math.round(video.videoWidth*0.04), sy=Math.round(video.videoHeight*0.34);
-       const sw=Math.round(video.videoWidth*0.92), sh=Math.round(video.videoHeight*0.32);
-       scanCanvas.width=sw*2; scanCanvas.height=sh*2;
-       scanCtx.drawImage(video,sx,sy,sw,sh,0,0,scanCanvas.width,scanCanvas.height);
-       try{
-         const result=reader.decodeFromCanvas(scanCanvas);
-         if(result && result.getBarcodeFormat()===ZXing.BarcodeFormat.CODE_128)accept(result.getText());
-       }catch(err){
-         if(!(err instanceof ZXing.NotFoundException) && !(err instanceof ZXing.ChecksumException) && !(err instanceof ZXing.FormatException)){
-           const now=Date.now();if(now-lastMessageAt>3000){setStatus('Leitura em andamento. Centralize as barras no retângulo e ajuste o foco.','');lastMessageAt=now;}
-         }
+     const resolution=(settings.width&&settings.height)?`${settings.width}×${settings.height}`:'resolução não informada';
+     const cameraName=track?.label||'câmera traseira';
+     setStatus(`Câmera ativa (${cameraName}; ${resolution}). Leitor analisando a imagem continuamente. Coloque somente a faixa de barras dentro da área verde, inteira e bem focada.`, '');
+     // A API contínua do ZXing faz a captura/decodificação dos frames do vídeo,
+     // sem abrir uma segunda câmera nem depender de um timer manual.
+     decodeControls=await reader.decodeFromVideoElementContinuously(video,(result,err)=>{
+       if(!running||currentKey)return;
+       framesSeen++;
+       if(result){
+         lastDecodeAt=Date.now();
+         if(result.getBarcodeFormat()===ZXing.BarcodeFormat.CODE_128){accept(result.getText());return;}
        }
-     },220);
-   }catch(e){stopCamera(false);setStatus('Não foi possível iniciar: '+(e.message||e),'err');}
+       // Não exibe NotFound/Checksum a cada quadro; isso é normal enquanto procura.
+     });
+     diagnosticTimer=setTimeout(()=>{
+       if(!running||currentKey)return;
+       const now=Date.now();
+       setStatus(`A câmera está funcionando (${resolution}), mas nenhum CODE 128 foi reconhecido ainda. Isso não indica bloqueio da câmera. Confira se a faixa inteira está dentro do retângulo, aproxime até as barras ficarem nítidas e toque na tela sobre o código para focar.`, 'err');
+     },6500);
+   }catch(e){stopCamera(false);setStatus('Falha ao iniciar o leitor: '+(e?.message||String(e)), 'err');}
    finally{starting=false;$('startBtn').disabled=false;}
  }
  function stopCamera(show=true){
    running=false;
-   if(scanTimer){clearInterval(scanTimer);scanTimer=null;}
+   if(diagnosticTimer){clearTimeout(diagnosticTimer);diagnosticTimer=null;}
+   try{if(decodeControls?.stop)decodeControls.stop();}catch(e){} decodeControls=null;
    try{if(reader)reader.reset();}catch(e){}
    if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
    video.pause();video.srcObject=null;$('stopBtn').disabled=true;$('startBtn').disabled=false;
