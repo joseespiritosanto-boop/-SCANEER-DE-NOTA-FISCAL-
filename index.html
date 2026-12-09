@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scanner NF-e</title>
+<script src="https://unpkg.com/@zxing/browser@0.1.5/umd/index.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#263238;font-family:Arial,sans-serif}
+header{background:#ee4d2d;color:white;padding:18px}h1{font-size:20px;margin:0}
+main{max-width:600px;margin:18px auto;padding:0 14px}.card{background:white;border-radius:13px;padding:16px;margin-bottom:14px;box-shadow:0 3px 14px #10182812}
+.video{background:#101828;border-radius:10px;overflow:hidden}video{width:100%;max-height:360px;display:block}
+button{background:#ee4d2d;color:white;border:0;border-radius:8px;padding:12px 15px;font-weight:bold;cursor:pointer}
+button.alt{background:#edf0f2;color:#344054}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+label{display:block;font-size:13px;font-weight:bold;margin:12px 0 6px}input{width:100%;padding:12px;border:1px solid #ccd2da;border-radius:8px;font-size:15px}
+.hint{font-size:12px;color:#667085;line-height:1.5}#status{white-space:pre-wrap;padding:12px;background:#eef4ff;border-radius:8px;margin-top:12px;font-size:13px}
+#status.ok{background:#e7f7ed;color:#17663a}#status.err{background:#fff0ef;color:#a12b22}
+</style></head><body>
+<header><h1>Scanner de Nota Fiscal</h1><div class="hint" style="color:white">Leitura do QR Code da DANFE</div></header>
+<main><section class="card">
+<h2>Leia o QR Code da NF-e</h2><p class="hint">Permita o acesso à câmera e aponte para o QR Code impresso na DANFE.</p>
+<div class="video"><video id="video" muted playsinline></video></div>
+<div class="actions"><button id="start">Abrir câmera</button><button class="alt" id="stop">Parar câmera</button></div>
+<label>Chave NF-e</label><input id="key" maxlength="44" inputmode="numeric" placeholder="A chave de 44 dígitos aparecerá aqui">
+<div class="actions"><button id="return">Enviar chave ao painel</button><button class="alt" id="copy">Copiar chave</button></div>
+<div id="status">Aguardando leitura.</div>
+</section></main>
+<script>
+let reader=null,controls=null;const $=id=>document.getElementById(id);
+function msg(t,c=""){$("status").className=c;$("status").textContent=t}
+function extract(v){const s=String(v||"");let m=s.match(/(?:^|\D)(\d{44})(?:\D|$)/);if(m)return m[1];const d=s.replace(/\D/g,"");return d.length===44?d:""}
+async function start(){
+ try{
+  if(!window.isSecureContext)throw Error("A câmera exige HTTPS.");
+  reader=new ZXingBrowser.BrowserMultiFormatReader();
+  controls=await reader.decodeFromVideoDevice(undefined,$("video"),result=>{
+   if(result){const k=extract(result.getText());if(k){$("key").value=k;stop();msg("QR Code lido. Envie a chave ao painel.","ok")}}
+  });
+ }catch(e){msg("Não foi possível abrir a câmera: "+e.message,"err")}
+}
+function stop(){if(controls){controls.stop();controls=null}if(reader){reader.reset();reader=null}}
+function sendBack(){
+ const k=extract($("key").value);if(!k)return msg("Chave inválida. São necessários 44 dígitos.","err");
+ if(window.opener&&!window.opener.closed){
+  window.opener.postMessage({type:"NF_SCANNER_KEY",key:k},"*");
+  msg("Chave enviada ao painel. Você já pode voltar para a aba anterior.","ok");
+ }else{
+  msg("O painel não foi encontrado como aba de origem. Copie a chave e cole no painel: "+k,"err");
+ }
+}
+$("start").onclick=start;$("stop").onclick=stop;$("return").onclick=sendBack;
+$("copy").onclick=async()=>{const k=extract($("key").value);if(!k)return msg("Nenhuma chave válida para copiar.","err");try{await navigator.clipboard.writeText(k);msg("Chave copiada.","ok")}catch(e){msg("Não foi possível copiar automaticamente. Selecione a chave e copie.","err")}};
+$("key").oninput=()=>{$("key").value=$("key").value.replace(/\D/g,"").slice(0,44)};
+</script></body></html>
