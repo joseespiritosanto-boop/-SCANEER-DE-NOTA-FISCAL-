@@ -18,10 +18,6 @@ button,label.btn{border:0;border-radius:11px;padding:14px 10px;font-weight:800;f
 button:disabled{opacity:.45}input[type="file"]{display:none}
 .status{font-size:13px;line-height:1.5;color:#cbd5e1;min-height:38px}.status.ok{color:#86efac}.status.err{color:#fca5a5}
 .key{font-size:17px;letter-spacing:1px;word-break:break-all;font-weight:800;color:#86efac;margin-top:8px}
-.diag-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.diag-list{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #334155;border-radius:10px;padding:10px;max-height:240px;overflow:auto;color:#cbd5e1}
-.diag-alert{padding:10px;border-radius:10px;background:#3b1720;color:#fecaca;font-size:13px;display:none;margin-top:8px}.diag-alert.show{display:block}
-.diag-ok{color:#86efac}.diag-bad{color:#fca5a5}.diag-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}
 .scan-meta{font-size:12px;color:#cbd5e1;margin-top:7px}
 input.manual{width:100%;padding:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:white;font-size:15px;margin-top:8px}
 small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
@@ -31,7 +27,7 @@ small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
 <main>
 <header class="top">
   <b>Leitor de código de barras NF-e</b>
-  <p>Leitura ao vivo otimizada na faixa horizontal para chave de 44 dígitos (CODE 128 / ITF), com apoio de foto em alta resolução.</p>
+  <p>Leitura ao vivo na faixa horizontal para chave de 44 dígitos (CODE 128 / ITF) + foto em alta resolução.</p>
 </header>
 
 <section class="panel">
@@ -48,7 +44,7 @@ small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
 </section>
 
 <section class="panel">
-  <div id="status" class="status">Toque em “Ativar câmera” e posicione o código dentro da faixa verde.</div>
+  <div id="status" class="status">Pronto. Toque em “Ativar câmera” ou use “Foto alta resolução”.</div>
   <div id="key" class="key"></div>
   <div id="scanMeta" class="scan-meta">Leituras tentadas: 0 | Quadros sem leitura: 0</div>
   <div class="actions">
@@ -57,17 +53,306 @@ small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
   </div>
 </section>
 
-<section class="panel" id="diagnosticsPanel">
-  <div class="diag-title"><b>Diagnóstico automático do aparelho</b><span id="diagState" class="diag-ok">Aguardando</span></div>
-  <div id="diagAlert" class="diag-alert"></div>
-  <div id="diagLog" class="diag-list">Aguardando início dos testes...</div>
-  <div class="diag-actions">
-    <button class="secondary" id="diagRunBtn" type="button">Testar novamente</button>
-    <button class="primary" id="diagSendBtn" type="button">Copiar relatório para enviar</button>
-  </div>
-  <small>O relatório inclui navegador, câmera, resolução, estado do vídeo, imagem recebida, leitor e erros.</small>
-</section>
-
 <section class="panel">
   <b>Entrada manual de emergência</b>
-  <input id="manualKey" class="manual" inputmode="numeric" maxlength="44" placeholder="Digite os 44 dígitos da
+  <input id="manualKey" class="manual" inputmode="numeric" maxlength="44" placeholder="Digite os 44 dígitos da chave">
+  <button class="secondary" id="manualBtn" type="button" style="width:100%;margin-top:9px">Validar chave</button>
+</section>
+</main>
+
+<script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script>
+(()=>{
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const video = $('video');
+  const photoInput = $('photoInput');
+  const params = new URLSearchParams(location.search);
+  const returnUrl = params.get('return') || params.get('returnUrl') || '';
+
+  let stream = null, running = false, starting = false, currentKey = '';
+  let scanTimer = null, scanBusy = false;
+  let scanAttempts = 0, decodeMisses = 0, lastMessageAt = 0;
+  let nativeDetector = null, zxingReader = null, zxingImageReader = null;
+
+  const cropCanvas = document.createElement('canvas');
+  const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+
+  function setStatus(msg, kind = '') {
+    $('status').textContent = msg;
+    $('status').className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  function validNfeKey(k) {
+    if (!/^\d{44}$/.test(k)) return false;
+    let sum = 0, weight = 2;
+    for (let i = 42; i >= 0; i--) {
+      sum += Number(k[i]) * weight;
+      weight = weight === 9 ? 2 : weight + 1;
+    }
+    const mod = sum % 11;
+    const digit = (mod === 0 || mod === 1) ? 0 : 11 - mod;
+    return digit === Number(k[43]);
+  }
+
+  function extractKey(raw) {
+    const s = String(raw || '').replace(/\D/g, '');
+    if (s.length === 44) return s;
+    const m = String(raw || '').match(/(?:^|\D)(\d{44})(?:\D|$)/);
+    return m ? m[1] : '';
+  }
+
+  function accept(raw) {
+    const key = extractKey(raw);
+    if (!key) {
+      const now = Date.now();
+      if (now - lastMessageAt > 1800) {
+        setStatus('Código lido, mas não tem 44 dígitos. Ajuste distância e enquadramento.', 'err');
+        lastMessageAt = now;
+      }
+      return;
+    }
+    if (!validNfeKey(key)) {
+      setStatus('Chave incompleta ou dígito verificador inválido. Tente novamente.', 'err');
+      return;
+    }
+    currentKey = key;
+    $('key').textContent = key;
+    $('manualKey').value = key;
+    $('scanMeta').textContent = `Chave validada após ${scanAttempts} tentativas.`;
+    $('returnBtn').disabled = false;
+    $('copyBtn').disabled = false;
+    setStatus('Chave NF-e lida e validada!', 'ok');
+    if (navigator.vibrate) navigator.vibrate(120);
+    stopCamera(false);
+  }
+
+  function initReadersSafely() {
+    try {
+      if ('BarcodeDetector' in window) {
+        nativeDetector = new BarcodeDetector({ formats: ['code_128', 'itf'] });
+      }
+    } catch (_) {
+      nativeDetector = null;
+    }
+
+    try {
+      if (window.ZXing && ZXing.DecodeHintType && ZXing.BarcodeFormat) {
+        const hints = new Map();
+        hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.CODE_128, ZXing.BarcodeFormat.ITF]);
+        hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+        if (ZXing.MultiFormatReader) {
+          zxingReader = new ZXing.MultiFormatReader();
+          zxingReader.setHints(hints);
+        }
+        if (ZXing.BrowserMultiFormatReader) {
+          zxingImageReader = new ZXing.BrowserMultiFormatReader(hints);
+        }
+      }
+    } catch (_) {
+      zxingReader = null;
+      zxingImageReader = null;
+    }
+  }
+
+  function decodeCanvasWithZXing(canvas) {
+    if (!zxingReader || !window.ZXing) return null;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const rgba = image.data;
+    const luminance = new Uint8ClampedArray(canvas.width * canvas.height);
+    for (let p = 0, j = 0; p < luminance.length; p++, j += 4) {
+      luminance[p] = Math.round(0.299 * rgba[j] + 0.587 * rgba[j + 1] + 0.114 * rgba[j + 2]);
+    }
+    const source = new ZXing.RGBLuminanceSource(luminance, canvas.width, canvas.height);
+    const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(source));
+    return zxingReader.decode(bitmap);
+  }
+
+  function prepareCropCanvas() {
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const sx = Math.round(vw * 0.04);
+    const sy = Math.round(vh * 0.36);
+    const sw = Math.max(1, Math.round(vw * 0.92));
+    const sh = Math.max(1, Math.round(vh * 0.28));
+
+    const maxW = 1280;
+    const scale = sw > maxW ? maxW / sw : 1;
+    cropCanvas.width = Math.max(1, Math.round(sw * scale));
+    cropCanvas.height = Math.max(1, Math.round(sh * scale));
+    cropCtx.drawImage(video, sx, sy, sw, sh, 0, 0, cropCanvas.width, cropCanvas.height);
+    return cropCanvas;
+  }
+
+  async function scanTick() {
+    if (!running || currentKey || scanBusy || video.readyState < 2 || !video.videoWidth) return;
+    scanBusy = true;
+    scanAttempts++;
+
+    try {
+      const targetCanvas = prepareCropCanvas();
+
+      if (nativeDetector) {
+        try {
+          const hits = await nativeDetector.detect(targetCanvas);
+          if (hits && hits.length > 0 && hits[0].rawValue) {
+            accept(hits[0].rawValue);
+            return;
+          }
+        } catch (_) {}
+      }
+
+      if (zxingReader) {
+        try {
+          const res = decodeCanvasWithZXing(targetCanvas);
+          if (res && res.getText()) {
+            accept(res.getText());
+            return;
+          }
+        } catch (_) {}
+      }
+
+      decodeMisses++;
+      $('scanMeta').textContent = `Leituras tentadas: ${scanAttempts} | Quadros sem leitura: ${decodeMisses}`;
+      const now = Date.now();
+      if (now - lastMessageAt > 3500) {
+        setStatus('Procurando código na faixa verde… Ajuste a distância (15–25 cm) e evite brilho.', '');
+        lastMessageAt = now;
+      }
+    } finally {
+      scanBusy = false;
+    }
+  }
+
+  async function startCamera() {
+    if (running || starting) return;
+    starting = true;
+    $('startBtn').disabled = true;
+    setStatus('Abrindo câmera...');
+
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Câmera indisponível neste navegador/contexto (use HTTPS).');
+      }
+
+      initReadersSafely();
+      if (!nativeDetector && !zxingReader) {
+        setStatus('Atenção: leitor automático indisponível; use Foto ou Entrada manual.', 'err');
+      }
+
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 }
+        }
+      });
+
+      video.srcObject = stream;
+      await video.play();
+
+      const track = stream.getVideoTracks()[0];
+      if (track && track.applyConstraints) {
+        try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (_) {}
+      }
+
+      running = true;
+      $('stopBtn').disabled = false;
+      setStatus(`Câmera ativa (${video.videoWidth}×${video.videoHeight}). Alinhe o código na faixa verde.`);
+      scanTimer = setInterval(scanTick, 280);
+    } catch (e) {
+      stopCamera(false);
+      setStatus('Falha ao iniciar câmera: ' + (e && e.message ? e.message : String(e)), 'err');
+    } finally {
+      starting = false;
+      $('startBtn').disabled = false;
+    }
+  }
+
+  function stopCamera(show = true) {
+    running = false;
+    scanBusy = false;
+    if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
+    try { if (zxingImageReader) zxingImageReader.reset(); } catch (_) {}
+    if (stream) {
+      stream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+      stream = null;
+    }
+    try { video.pause(); } catch (_) {}
+    video.srcObject = null;
+    $('stopBtn').disabled = true;
+    $('startBtn').disabled = false;
+    if (show) setStatus('Câmera parada.');
+  }
+
+  photoInput.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    setStatus('Lendo código na foto...');
+    const url = URL.createObjectURL(file);
+    try {
+      initReadersSafely();
+      if (zxingImageReader) {
+        const res = await zxingImageReader.decodeFromImageUrl(url);
+        accept(res.getText());
+        return;
+      }
+      setStatus('Leitor de imagem não disponível neste navegador.', 'err');
+    } catch (_) {
+      setStatus('Não foi possível ler a chave na foto. Tente aproximar com boa luz.', 'err');
+    } finally {
+      URL.revokeObjectURL(url);
+      photoInput.value = '';
+    }
+  });
+
+  function manual() {
+    const k = $('manualKey').value.replace(/\D/g, '');
+    if (!validNfeKey(k)) {
+      setStatus('Chave inválida. Confira os 44 dígitos e o dígito verificador.', 'err');
+      return;
+    }
+    currentKey = k;
+    $('key').textContent = k;
+    $('returnBtn').disabled = false;
+    $('copyBtn').disabled = false;
+    setStatus('Chave manual validada.', 'ok');
+  }
+
+  function returnKey() {
+    if (!currentKey) return;
+    if (!returnUrl) {
+      setStatus('Falta o endereço de retorno do aplicativo. Copie a chave e cole no app.', 'err');
+      return;
+    }
+    try {
+      const target = new URL(returnUrl, location.href);
+      target.searchParams.set('key', currentKey);
+      location.href = target.toString();
+    } catch (_) {
+      setStatus('Endereço de retorno inválido. Copie a chave e cole no app.', 'err');
+    }
+  }
+
+  $('startBtn').addEventListener('click', startCamera);
+  $('stopBtn').addEventListener('click', () => stopCamera(true));
+  $('manualBtn').addEventListener('click', manual);
+  $('returnBtn').addEventListener('click', returnKey);
+  $('copyBtn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(currentKey);
+      setStatus('Chave copiada.', 'ok');
+    } catch (_) {
+      setStatus('Selecione e copie a chave exibida.', 'err');
+    }
+  });
+  $('manualKey').addEventListener('input', () => {
+    $('manualKey').value = $('manualKey').value.replace(/\D/g, '').slice(0, 44);
+  });
+  window.addEventListener('pagehide', () => stopCamera(false));
+})();
+</script>
+</body>
+</html>
