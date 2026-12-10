@@ -322,11 +322,46 @@ small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
   }
 
   function returnKey() {
-    if (!currentKey) return;
-    if (!returnUrl) {
-      setStatus('Falta o endereço de retorno do aplicativo. Copie a chave e cole no app.', 'err');
+    if (!currentKey) {
+      setStatus('Faça a leitura ou valide uma chave antes de enviar.', 'err');
       return;
     }
+
+    if (!/^\d{44}$/.test(currentKey)) {
+      setStatus('A chave precisa conter exatamente 44 dígitos.', 'err');
+      return;
+    }
+
+    // Primeiro tenta devolver a chave diretamente para a aba do aplicativo.
+    if (window.opener && !window.opener.closed) {
+      try {
+        const targetOrigin = returnUrl
+          ? new URL(returnUrl, location.href).origin
+          : '*';
+
+        window.opener.postMessage({
+          type: 'NFE_KEY',
+          key: currentKey
+        }, targetOrigin);
+
+        setStatus('Chave enviada para o aplicativo! Esta janela será fechada.', 'ok');
+
+        setTimeout(() => {
+          window.close();
+        }, 500);
+
+        return;
+      } catch (error) {
+        setStatus('Não foi possível comunicar com a aba do aplicativo. Tentando retorno alternativo...', 'err');
+      }
+    }
+
+    // Alternativa: retorna pela URL, mantendo compatibilidade com abertura sem aba-opener.
+    if (!returnUrl) {
+      setStatus('Não foi possível retornar ao aplicativo. Copie a chave e cole no app.', 'err');
+      return;
+    }
+
     try {
       const target = new URL(returnUrl, location.href);
       target.searchParams.set('key', currentKey);
