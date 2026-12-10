@@ -332,31 +332,52 @@ small{color:var(--muted);line-height:1.45;display:block;margin-top:7px}
       return;
     }
 
-    // Primeiro tenta devolver a chave diretamente para a aba do aplicativo.
+    // Tenta enviar diretamente para a aba original e aguarda confirmação.
     if (window.opener && !window.opener.closed) {
-      try {
-        const targetOrigin = returnUrl
-          ? new URL(returnUrl, location.href).origin
-          : '*';
+      let finished = false;
+      let fallbackTimer = null;
 
+      const cleanup = () => {
+        window.removeEventListener('message', onAck);
+        if (fallbackTimer) clearTimeout(fallbackTimer);
+      };
+
+      const onAck = (event) => {
+        if (event.data && event.data.type === 'NFE_KEY_RECEIVED') {
+          finished = true;
+          cleanup();
+          setStatus('Chave recebida pelo aplicativo! Fechando o scanner...', 'ok');
+          setTimeout(() => window.close(), 400);
+        }
+      };
+
+      window.addEventListener('message', onAck);
+
+      try {
+        // "*" evita falha quando o Apps Script redireciona para outro domínio.
         window.opener.postMessage({
           type: 'NFE_KEY',
           key: currentKey
-        }, targetOrigin);
+        }, '*');
 
-        setStatus('Chave enviada para o aplicativo! Esta janela será fechada.', 'ok');
+        fallbackTimer = setTimeout(() => {
+          if (finished) return;
+          cleanup();
+          returnByUrl();
+        }, 1400);
 
-        setTimeout(() => {
-          window.close();
-        }, 500);
-
+        setStatus('Enviando chave para o aplicativo...', '');
         return;
       } catch (error) {
-        setStatus('Não foi possível comunicar com a aba do aplicativo. Tentando retorno alternativo...', 'err');
+        cleanup();
+        setStatus('Comunicação direta indisponível. Tentando retorno pelo endereço...', 'err');
       }
     }
 
-    // Alternativa: retorna pela URL, mantendo compatibilidade com abertura sem aba-opener.
+    returnByUrl();
+  }
+
+  function returnByUrl() {
     if (!returnUrl) {
       setStatus('Não foi possível retornar ao aplicativo. Copie a chave e cole no app.', 'err');
       return;
